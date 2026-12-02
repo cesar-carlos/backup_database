@@ -19,6 +19,7 @@ import 'package:backup_database/core/l10n/app_locale_string.dart';
 import 'package:backup_database/core/theme/tokens/tokens.dart';
 import 'package:backup_database/presentation/providers/app_density_provider.dart';
 import 'package:backup_database/presentation/providers/theme_provider.dart';
+import 'package:backup_database/presentation/widgets/navigation/administrative_executor_banner.dart';
 import 'package:backup_database/presentation/widgets/navigation/navigation_item.dart';
 import 'package:fluent_ui/fluent_ui.dart';
 import 'package:go_router/go_router.dart';
@@ -301,25 +302,7 @@ class _MainLayoutState extends State<MainLayout> {
               children: [
                 _buildAppBar(),
                 if (ExecutionOwnership.administrativeUi)
-                  Padding(
-                    padding: const EdgeInsets.all(8),
-                    child: InfoBar(
-                      title: Text(
-                        appLocaleString(
-                          context,
-                          'Interface administrativa',
-                          'Administrative interface',
-                        ),
-                      ),
-                      content: Text(
-                        appLocaleString(
-                          context,
-                          'Os backups são executados pelo serviço do Windows. Fechar esta janela não interrompe o serviço.',
-                          'Backups run in the Windows service. Closing this window does not stop the service.',
-                        ),
-                      ),
-                    ),
-                  ),
+                  const AdministrativeExecutorBanner(),
                 Expanded(child: widget.child),
               ],
             ),

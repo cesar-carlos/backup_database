@@ -110,6 +110,8 @@ void main() {
           contains('--mode=client --minimized --launch-origin=windows-startup'),
         );
         expect(setup, contains('InstallAndStartServiceFromInstaller'));
+        expect(setup, contains('Existing service: starting after upgrade'));
+        expect(setup, isNot(contains('preserving STOPPED')));
         expect(setup, contains('-NonInteractive'));
         expect(setup, contains('-StartAfterInstall'));
         expect(setup, contains('RUNNING confirmed'));
@@ -1603,12 +1605,8 @@ void main() {
           );
 
           expect(result.exitCode, 0, reason: result.stderr.toString());
-          if (wasRunning) {
-            final commands = await File(nssmLogPath).readAsString();
-            expect(commands.trim(), 'start BackupDatabaseService');
-          } else {
-            expect(await File(nssmLogPath).exists(), isFalse);
-          }
+          final commands = await File(nssmLogPath).readAsString();
+          expect(commands.trim(), 'start BackupDatabaseService');
           expect(await File(contextPath).exists(), isFalse);
           final markerFile = await _waitForFile(markerPath);
           expect(await markerFile.readAsString(), contains('--mode=server'));

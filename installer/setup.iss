@@ -1084,14 +1084,12 @@ var
   Args: String;
 begin
   ScriptPath := ExpandConstant('{app}\tools\install_service.ps1');
-  // Preserve registration and credentials of an existing service during upgrade.
+  // Preserve registration and credentials of an existing service during
+  // upgrade. The administrative UI cannot execute backups while the
+  // service is stopped, so an upgrade always starts the existing service.
   if IsServiceInstalled('BackupDatabaseService') then
   begin
-    if not RecoverServiceOnAbort then
-    begin
-      Log('Existing service was stopped before upgrade; preserving STOPPED');
-      Exit;
-    end;
+    Log('Existing service: starting after upgrade');
     if not RunTempPowerShellScriptEx('rollback_update.ps1',
       '-Action StartExisting -AppDirectory "' + AppDirectory + '"', ResultCode) then
       OperationalRestoreFailed := True

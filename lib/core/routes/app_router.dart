@@ -60,7 +60,14 @@ final appRouter = GoRouter(
         GoRoute(
           path: RouteNames.settings,
           name: RouteNames.settingsName,
-          builder: (context, state) => const SettingsPage(),
+          builder: (context, state) {
+            final tab =
+                state.uri.queryParameters[RouteNames.settingsTabQueryKey];
+            return SettingsPage(
+              key: ValueKey(tab ?? 'default'),
+              initialTab: tab,
+            );
+          },
         ),
         GoRoute(
           path: RouteNames.serverSettings,

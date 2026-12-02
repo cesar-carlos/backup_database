@@ -5,6 +5,7 @@ import 'package:backup_database/core/compatibility/feature_availability_service.
 import 'package:backup_database/core/compatibility/feature_availability_snapshot.dart';
 import 'package:backup_database/core/compatibility/feature_disable_reason.dart';
 import 'package:backup_database/core/config/app_mode.dart';
+import 'package:backup_database/core/constants/route_names.dart';
 import 'package:backup_database/core/di/service_locator.dart';
 import 'package:backup_database/core/services/temp_directory_service.dart';
 import 'package:backup_database/core/theme/app_theme.dart';
@@ -426,6 +427,24 @@ void main() {
     final updatesLeft = tester.getTopLeft(find.text('Updates')).dx;
     expect(systemLeft, lessThan(updatesLeft));
   });
+
+  testWidgets(
+    'SettingsPage opens the Windows service tab from the query',
+    (WidgetTester tester) async {
+      setAppMode(AppMode.server);
+      await _pumpSettingsHarness(
+        tester,
+        const SettingsPage(
+          initialTab: RouteNames.settingsWindowsServiceTab,
+        ),
+        wrapWithScaffold: false,
+      );
+      await tester.pumpAndSettle();
+
+      final tabView = tester.widget<TabView>(find.byType(TabView));
+      expect(tabView.currentIndex, 2);
+    },
+  );
 
   testWidgets(
     'GeneralSettingsTab renders updates first and keeps updater details collapsed',

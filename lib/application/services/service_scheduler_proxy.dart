@@ -1,12 +1,14 @@
 import 'dart:async';
 import 'dart:convert';
 
+import 'package:backup_database/core/config/single_instance_config.dart';
 import 'package:backup_database/core/errors/failure.dart';
 import 'package:backup_database/core/errors/service_connection_exception.dart';
 import 'package:backup_database/core/utils/logger_service.dart';
 import 'package:backup_database/domain/entities/execution_origin.dart';
 import 'package:backup_database/domain/services/i_backup_progress_notifier.dart';
 import 'package:backup_database/domain/services/i_scheduler_service.dart';
+import 'package:backup_database/domain/services/i_windows_service_service.dart';
 import 'package:result_dart/result_dart.dart' as rd;
 import 'package:uuid/uuid.dart';
 
@@ -21,12 +23,20 @@ class ServiceSchedulerProxy implements ISchedulerService {
   ServiceSchedulerProxy(
     this.request, {
     this.progressNotifier,
+    this.windowsService,
     this.progressInterval = const Duration(seconds: 1),
     this.progressTimeout = const Duration(seconds: 5),
+    this.executorReadyTimeout =
+        SingleInstanceConfig.defaultExecutorReadyTimeout,
+    this.executorReadyPollInterval =
+        SingleInstanceConfig.defaultExecutorReadyPollInterval,
   });
   final IBackupProgressNotifier? progressNotifier;
+  final IWindowsServiceService? windowsService;
   final Duration progressInterval;
   final Duration progressTimeout;
+  final Duration executorReadyTimeout;
+  final Duration executorReadyPollInterval;
   Completer<Map<String, dynamic>>? _progressInterruption;
   int _lifecycle = 0;
   Timer? _progressTimer;
@@ -173,12 +183,31 @@ class ServiceSchedulerProxy implements ISchedulerService {
     final hadPreviousAttempt = _attempts.containsKey(scheduleId);
     var executeRequested = false;
     try {
+      if (windowsService != null) {
+        final serviceGate = await _waitUntilWindowsServiceRunning(
+          hadPreviousAttempt: hadPreviousAttempt,
+          lifecycle: lifecycle,
+        );
+        if (serviceGate != null) return serviceGate;
+        if (_suspended || lifecycle != _lifecycle) {
+          return const rd.Failure(
+            BackupFailure(
+              message: 'Interface encerrando. Nenhum backup foi solicitado.',
+            ),
+          );
+        }
+      }
       var payload = _attempts[scheduleId];
       if (payload == null) {
-        final status = await Future.any([
-          request('status', ''),
-          interruption.future,
-        ]);
+        final handshake = await _handshakeExecutorStatus(
+          interruption: interruption,
+          lifecycle: lifecycle,
+        );
+        if (handshake.isError()) {
+          final failure = handshake.exceptionOrNull();
+          return rd.Failure(_asBackupFailure(failure));
+        }
+        final status = handshake.getOrThrow();
         if (_suspended || lifecycle != _lifecycle) {
           return const rd.Failure(
             BackupFailure(
@@ -284,6 +313,170 @@ class ServiceSchedulerProxy implements ISchedulerService {
       _pending = false;
       activeScheduleId = null;
     }
+  }
+
+  Future<rd.Result<void>?> _waitUntilWindowsServiceRunning({
+    required bool hadPreviousAttempt,
+    required int lifecycle,
+  }) async {
+    final service = windowsService;
+    if (service == null) return null;
+    final deadline = DateTime.now().add(executorReadyTimeout);
+    var announcedWait = false;
+    try {
+      while (true) {
+        if (_suspended || lifecycle != _lifecycle) {
+          return const rd.Failure(
+            BackupFailure(
+              message: 'Interface encerrando. Nenhum backup foi solicitado.',
+            ),
+          );
+        }
+        final result = await service.getStatus();
+        final status = result.getOrNull();
+        if (status == null || !status.isInstalled || status.isRunning) {
+          return null;
+        }
+        if (!_isWindowsServiceStarting(status.stateCode)) {
+          return rd.Failure(
+            _stoppedServiceFailure(hadPreviousAttempt: hadPreviousAttempt),
+          );
+        }
+        if (!DateTime.now().isBefore(deadline)) {
+          return const rd.Failure(
+            BackupFailure(
+              message:
+                  'O serviço de backup está iniciando. Aguarde e tente '
+                  'novamente. Nenhum backup foi solicitado por esta tentativa.',
+              code: 'windows_service_start_pending',
+            ),
+          );
+        }
+        if (!announcedWait) {
+          announcedWait = true;
+          progressNotifier?.updateProgress(
+            step: 'Iniciando',
+            message: 'Aguardando o serviço de backup ficar pronto...',
+          );
+        }
+        await Future<void>.delayed(executorReadyPollInterval);
+      }
+    } on Object catch (e, s) {
+      LoggerService.warning(
+        'event=windows_service_status_gate_failed',
+        e,
+        s,
+      );
+      return null;
+    }
+  }
+
+  Future<rd.Result<Map<String, dynamic>>> _handshakeExecutorStatus({
+    required Completer<Map<String, dynamic>> interruption,
+    required int lifecycle,
+  }) async {
+    final waitForPipe = windowsService != null;
+    final deadline = DateTime.now().add(executorReadyTimeout);
+    var announcedWait = false;
+    while (true) {
+      if (_suspended || lifecycle != _lifecycle) {
+        return const rd.Failure(
+          BackupFailure(
+            message: 'Interface encerrando. Nenhum backup foi solicitado.',
+          ),
+        );
+      }
+      try {
+        final status = await Future.any([
+          request('status', ''),
+          interruption.future,
+        ]);
+        final stillStarting =
+            waitForPipe &&
+            status['code'] == 'service_not_ready' &&
+            DateTime.now().isBefore(deadline);
+        if (!stillStarting) return rd.Success(status);
+        _announceExecutorWait(announcedWait);
+        announcedWait = true;
+        await Future<void>.delayed(executorReadyPollInterval);
+      } on ServiceConnectionException {
+        if (!waitForPipe || !DateTime.now().isBefore(deadline)) {
+          rethrow;
+        }
+        final stopped = await _stoppedFailureIfInstalledAndIdle(
+          hadPreviousAttempt: false,
+        );
+        if (stopped != null) return stopped;
+        _announceExecutorWait(announcedWait);
+        announcedWait = true;
+        await Future<void>.delayed(executorReadyPollInterval);
+      }
+    }
+  }
+
+  Future<rd.Result<Map<String, dynamic>>?> _stoppedFailureIfInstalledAndIdle({
+    required bool hadPreviousAttempt,
+  }) async {
+    final service = windowsService;
+    if (service == null) return null;
+    try {
+      final status = (await service.getStatus()).getOrNull();
+      if (status == null ||
+          !status.isInstalled ||
+          status.isRunning ||
+          _isWindowsServiceStarting(status.stateCode)) {
+        return null;
+      }
+      return rd.Failure(
+        _stoppedServiceFailure(hadPreviousAttempt: hadPreviousAttempt),
+      );
+    } on Object catch (e, s) {
+      LoggerService.warning(
+        'event=windows_service_status_gate_failed',
+        e,
+        s,
+      );
+      return null;
+    }
+  }
+
+  void _announceExecutorWait(bool alreadyAnnounced) {
+    if (alreadyAnnounced) return;
+    progressNotifier?.updateProgress(
+      step: 'Iniciando',
+      message: 'Aguardando o serviço de backup ficar pronto...',
+    );
+  }
+
+  static bool _isWindowsServiceStarting(WindowsServiceStateCode? state) {
+    return state == WindowsServiceStateCode.startPending ||
+        state == WindowsServiceStateCode.continuePending;
+  }
+
+  static BackupFailure _stoppedServiceFailure({
+    required bool hadPreviousAttempt,
+  }) {
+    if (hadPreviousAttempt) {
+      return const BackupFailure(
+        message:
+            'O serviço de backup está parado. A tentativa anterior pode não '
+            'ter concluído; consulte o histórico. Abra Configurações > '
+            'Serviço Windows e use Iniciar.',
+        code: 'windows_service_stopped',
+      );
+    }
+    return const BackupFailure(
+      message:
+          'O serviço de backup está instalado, mas parado. '
+          'Abra Configurações > Serviço Windows e use Iniciar. '
+          'Nenhum backup foi solicitado por esta tentativa.',
+      code: 'windows_service_stopped',
+    );
+  }
+
+  static BackupFailure _asBackupFailure(Object? failure) {
+    if (failure is BackupFailure) return failure;
+    return BackupFailure(message: failureUserMessage(failure));
   }
 
   Future<bool> isServiceIdle() async {

@@ -7,6 +7,7 @@ import 'package:backup_database/core/config/single_instance_config.dart';
 import 'package:backup_database/core/errors/failure.dart';
 import 'package:backup_database/core/errors/service_connection_exception.dart';
 import 'package:backup_database/domain/services/i_scheduler_service.dart';
+import 'package:backup_database/domain/services/i_windows_service_service.dart';
 import 'package:backup_database/infrastructure/external/system/ipc/admin_scheduler_endpoint.dart';
 import 'package:backup_database/infrastructure/external/system/ipc/in_memory_ipc_transport.dart';
 import 'package:backup_database/infrastructure/external/system/ipc_service.dart';
@@ -16,6 +17,8 @@ import 'package:result_dart/result_dart.dart' as rd;
 
 class _Scheduler extends Mock
     implements ISchedulerService, IScopedBackupCancellation {}
+
+class _WindowsService extends Mock implements IWindowsServiceService {}
 
 void main() {
   test('automatic admin launch is suppressed but manual launch is allowed', () {
@@ -657,4 +660,199 @@ void main() {
     expect((await ui.executeNow(id)).isError(), isTrue);
     verifyNever(() => scheduler.executeNow(any(), runId: any(named: 'runId')));
   });
+
+  test(
+    'installed stopped Windows service fails before IPC handshake',
+    () async {
+      final windowsService = _WindowsService();
+      when(windowsService.getStatus).thenAnswer(
+        (_) async => const rd.Success(
+          WindowsServiceStatus(isInstalled: true, isRunning: false),
+        ),
+      );
+      var requests = 0;
+      final proxy = ServiceSchedulerProxy(
+        (_, _) async {
+          requests++;
+          return {'ok': true, 'epoch': 'ready'};
+        },
+        windowsService: windowsService,
+      );
+      final result = await proxy.executeNow(id);
+      expect(result.isError(), isTrue);
+      expect(
+        failureUserMessage(result.exceptionOrNull()),
+        contains('instalado, mas parado'),
+      );
+      expect(requests, 0);
+      verify(windowsService.getStatus).called(1);
+    },
+  );
+
+  test(
+    'start-pending Windows service waits then fails if still starting',
+    () async {
+      final windowsService = _WindowsService();
+      when(windowsService.getStatus).thenAnswer(
+        (_) async => const rd.Success(
+          WindowsServiceStatus(
+            isInstalled: true,
+            isRunning: false,
+            stateCode: WindowsServiceStateCode.startPending,
+          ),
+        ),
+      );
+      var requests = 0;
+      final proxy = ServiceSchedulerProxy(
+        (_, _) async {
+          requests++;
+          return {'ok': true, 'epoch': 'ready'};
+        },
+        windowsService: windowsService,
+        executorReadyTimeout: const Duration(milliseconds: 40),
+        executorReadyPollInterval: const Duration(milliseconds: 10),
+      );
+      final result = await proxy.executeNow(id);
+      expect(result.isError(), isTrue);
+      expect(
+        failureUserMessage(result.exceptionOrNull()),
+        contains('está iniciando'),
+      );
+      expect(requests, 0);
+    },
+  );
+
+  test(
+    'start-pending Windows service proceeds when it becomes running',
+    () async {
+      final windowsService = _WindowsService();
+      var pendingChecks = 0;
+      when(windowsService.getStatus).thenAnswer((_) async {
+        pendingChecks++;
+        if (pendingChecks < 3) {
+          return const rd.Success(
+            WindowsServiceStatus(
+              isInstalled: true,
+              isRunning: false,
+              stateCode: WindowsServiceStateCode.startPending,
+            ),
+          );
+        }
+        return const rd.Success(
+          WindowsServiceStatus(isInstalled: true, isRunning: true),
+        );
+      });
+      when(() => scheduler.executeNow(id, runId: any(named: 'runId')))
+          .thenAnswer((_) async => const rd.Success(rd.unit));
+      final proxy = ServiceSchedulerProxy(
+        ipc.schedulerRequest,
+        windowsService: windowsService,
+        executorReadyTimeout: const Duration(seconds: 1),
+        executorReadyPollInterval: const Duration(milliseconds: 1),
+      );
+      expect((await proxy.executeNow(id)).isSuccess(), isTrue);
+      expect(pendingChecks, greaterThanOrEqualTo(3));
+    },
+  );
+
+  test(
+    'running Windows service retries IPC until the named pipe is ready',
+    () async {
+      final windowsService = _WindowsService();
+      when(windowsService.getStatus).thenAnswer(
+        (_) async => const rd.Success(
+          WindowsServiceStatus(isInstalled: true, isRunning: true),
+        ),
+      );
+      var statusAttempts = 0;
+      when(() => scheduler.executeNow(id, runId: any(named: 'runId')))
+          .thenAnswer((_) async => const rd.Success(rd.unit));
+      final proxy = ServiceSchedulerProxy(
+        (command, payload) async {
+          if (command == 'status') {
+            statusAttempts++;
+            if (statusAttempts < 3) {
+              throw const ServiceConnectionException(
+                reason: 'pipe=pending error=Named pipe unavailable',
+              );
+            }
+          }
+          return ipc.schedulerRequest(command, payload);
+        },
+        windowsService: windowsService,
+        executorReadyTimeout: const Duration(seconds: 1),
+        executorReadyPollInterval: const Duration(milliseconds: 1),
+      );
+      expect((await proxy.executeNow(id)).isSuccess(), isTrue);
+      expect(statusAttempts, 3);
+    },
+  );
+
+  test('running Windows service proceeds to IPC handshake', () async {
+    final windowsService = _WindowsService();
+    when(windowsService.getStatus).thenAnswer(
+      (_) async => const rd.Success(
+        WindowsServiceStatus(isInstalled: true, isRunning: true),
+      ),
+    );
+    when(() => scheduler.executeNow(id, runId: any(named: 'runId')))
+        .thenAnswer((_) async => const rd.Success(rd.unit));
+    final proxy = ServiceSchedulerProxy(
+      ipc.schedulerRequest,
+      windowsService: windowsService,
+    );
+    expect((await proxy.executeNow(id)).isSuccess(), isTrue);
+    verify(windowsService.getStatus).called(1);
+    verify(() => scheduler.executeNow(id, runId: any(named: 'runId')))
+        .called(1);
+  });
+
+  test('SCM query failure does not block IPC handshake', () async {
+    final windowsService = _WindowsService();
+    when(windowsService.getStatus).thenAnswer(
+      (_) async => const rd.Failure(ServerFailure(message: 'Acesso negado')),
+    );
+    when(() => scheduler.executeNow(id, runId: any(named: 'runId')))
+        .thenAnswer((_) async => const rd.Success(rd.unit));
+    final proxy = ServiceSchedulerProxy(
+      ipc.schedulerRequest,
+      windowsService: windowsService,
+    );
+    expect((await proxy.executeNow(id)).isSuccess(), isTrue);
+    verify(() => scheduler.executeNow(id, runId: any(named: 'runId')))
+        .called(1);
+  });
+
+  test(
+    'stopped service after an unconfirmed execute keeps the attempt identity',
+    () async {
+      final windowsService = _WindowsService();
+      var serviceRunning = true;
+      when(windowsService.getStatus).thenAnswer((_) async {
+        return rd.Success(
+          WindowsServiceStatus(
+            isInstalled: true,
+            isRunning: serviceRunning,
+          ),
+        );
+      });
+      final payloads = <String>[];
+      final proxy = ServiceSchedulerProxy(
+        (command, payload) async {
+          if (command == 'status') return {'ok': true, 'epoch': 'original'};
+          payloads.add(payload);
+          throw TimeoutException('reply lost');
+        },
+        windowsService: windowsService,
+      );
+      expect((await proxy.executeNow(id)).isError(), isTrue);
+      serviceRunning = false;
+      final stopped = await proxy.executeNow(id);
+      expect(
+        failureUserMessage(stopped.exceptionOrNull()),
+        contains('tentativa anterior'),
+      );
+      expect(payloads, hasLength(1));
+    },
+  );
 }

@@ -33,7 +33,7 @@ try {
     Check (($LASTEXITCODE -eq 0) -eq (-not $failure)) 'Wrong update result'
     Check ((Test-Path -LiteralPath $context) -eq $failure) 'Incorrect context retention'
     if (-not $failure) {
-        Check ($global:winswTestStarts -eq [int]$wasRunning) 'Wrong restart policy'
+        Check ($global:winswTestStarts -eq 1) 'Wrong restart policy'
         Check ($global:winswTestLaunches -eq [int]($origin -eq 'ui')) 'Wrong UI relaunch policy'
     } else {
         Check ($global:winswTestLaunches -eq 0) 'Relaunched after failed restoration'

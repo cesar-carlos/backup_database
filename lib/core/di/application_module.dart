@@ -72,6 +72,7 @@ Future<void> setupApplicationModule(GetIt getIt) async {
         ? ServiceSchedulerProxy(
             IpcService().schedulerRequest,
             progressNotifier: getIt<IBackupProgressNotifier>(),
+            windowsService: getIt<IWindowsServiceService>(),
           )
         : SchedulerService(
             scheduleRepository: getIt<IScheduleRepository>(),

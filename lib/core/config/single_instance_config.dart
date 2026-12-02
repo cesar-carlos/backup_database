@@ -123,6 +123,10 @@ class SingleInstanceConfig {
   // Timeout configuration
   static const Duration connectionTimeout = Duration(seconds: 1);
   static const Duration defaultIpcConnectTimeout = Duration(seconds: 5);
+  static const Duration defaultExecutorReadyTimeout = Duration(seconds: 30);
+  static const Duration defaultExecutorReadyPollInterval = Duration(
+    milliseconds: 500,
+  );
   static const Duration defaultScheduledDelegationTimeout = Duration(hours: 24);
   static const Duration quickConnectionTimeout = Duration(milliseconds: 500);
 

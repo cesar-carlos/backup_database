@@ -242,11 +242,8 @@ if (Test-Path -LiteralPath $winSwPath) {
         $registered = Get-ItemProperty -LiteralPath "HKLM:\SYSTEM\CurrentControlSet\Services\$ServiceName" -ErrorAction Stop
         if ($registered.ImagePath.Trim('"') -ne $winSwPath) { throw 'WinSW migration not confirmed' }
         if ($registered.ObjectName -ne $serviceConfig.ObjectName) { throw 'Service account changed during update' }
-        $wasRunning = $origin -eq 'service' -or [bool]$context.serviceWasRunning
-        if ($wasRunning) {
-            Start-Service $ServiceName -ErrorAction Stop
-            if (-not (Wait-ServiceRunning -ServiceName $ServiceName)) { throw 'WinSW service did not reach RUNNING' }
-        }
+        Start-Service $ServiceName -ErrorAction Stop
+        if (-not (Wait-ServiceRunning -ServiceName $ServiceName)) { throw 'WinSW service did not reach RUNNING' }
     }
     if ($origin -eq 'ui') {
         Start-Process -FilePath $AppPath -WorkingDirectory $AppDirectory -ArgumentList @($context.relaunchArguments) -WindowStyle Hidden | Out-Null
@@ -408,9 +405,9 @@ if ($shouldRestoreService) {
 if ($origin -eq "ui") {
     # O instalador tambem para um servico existente quando a origem e UI.
     # Reiniciar sem recriar preserva conta, credenciais e configuracoes.
-    $wasRunning = ($null -eq $context.PSObject.Properties['serviceWasRunning']) -or
-        [bool]$context.serviceWasRunning
-    if ($serviceExists -and $wasRunning) {
+    # A interface administrativa nao executa backup local: o servico
+    # precisa voltar a RUNNING mesmo se estava parado antes do update.
+    if ($serviceExists) {
         & $NssmPath start $ServiceName | Out-Null
         if ($LASTEXITCODE -ne 0) {
             Write-RestoreError -Message 'Falha ao reiniciar servico existente apos update da UI'

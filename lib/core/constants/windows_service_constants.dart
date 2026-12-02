@@ -48,4 +48,7 @@ abstract final class WindowsServiceConstants {
 
   /// Diretório padrão de configuração do serviço.
   static String get configPath => '$_programDataRoot\\config';
+
+  static const Duration uiStatusPollInterval = Duration(seconds: 15);
+  static const Duration uiStartingPollInterval = Duration(seconds: 2);
 }

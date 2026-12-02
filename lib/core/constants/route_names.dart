@@ -7,6 +7,10 @@ class RouteNames {
   static const String logs = '/logs';
   static const String notifications = '/notifications';
   static const String settings = '/settings';
+  static const String settingsTabQueryKey = 'tab';
+  static const String settingsWindowsServiceTab = 'windows-service';
+  static String get settingsWindowsService =>
+      '$settings?$settingsTabQueryKey=$settingsWindowsServiceTab';
   static const String serverSettings = '/server-settings';
   static const String serverLogin = '/server-login';
   static const String remoteSchedules = '/remote-schedules';
