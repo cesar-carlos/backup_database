@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:io';
 import 'dart:math';
 
+import 'package:backup_database/core/errors/failure.dart' show BackupFailure;
 import 'package:backup_database/core/errors/failure_codes.dart';
 import 'package:backup_database/core/errors/ftp_failure.dart';
 import 'package:backup_database/core/utils/backup_artifact_utils.dart';
@@ -88,7 +89,13 @@ class FtpDestinationService implements IFtpService {
 
     FTPConnect? ftp;
     var ftpConnected = false;
+    var storCompleted = false;
+    var published = false;
     Timer? cancellationWatcher;
+    final progress = _FtpUploadProgress(onProgress);
+    final progressHeartbeat = _uploader.startProgressHeartbeat(
+      ping: progress.ping,
+    );
     try {
       UploadCancellation.throwIfCancelled(isCancelled);
       ftp = _createClient(config);
@@ -131,13 +138,14 @@ class FtpDestinationService implements IFtpService {
         enableStrongIntegrityValidation: config.enableStrongIntegrityValidation,
         enableReadBackValidation: config.enableReadBackValidation,
       );
-      UploadCancellation.throwIfCancelled(isCancelled);
       if (alreadyUploaded) {
+        published = true;
+        progress.report(1, 'Enviando para FTP');
         cancellationWatcher?.cancel();
+        progressHeartbeat.cancel();
         await _disconnectCompletedUpload(ftp);
         ftpConnected = false;
         ftp = null;
-        UploadCancellation.throwIfCancelled(isCancelled);
         stopwatch.stop();
 
         final remotePath = p.posix.join(
@@ -171,14 +179,15 @@ class FtpDestinationService implements IFtpService {
         enableResumeFromConfig: config.enableResume,
         whenResumeNotSupportedFail:
             config.whenResumeNotSupported == FtpWhenResumeNotSupported.fail,
-        onProgress: onProgress,
+        onProgress: progress.report,
         isCancelled: isCancelled,
       );
 
       if (!uploadResult.uploaded) {
         throw Exception('Falha no upload do arquivo (retorno falso)');
       }
-      UploadCancellation.throwIfCancelled(isCancelled);
+      storCompleted = true;
+      progress.report(0.99, 'Confirmando arquivo no servidor FTP');
 
       final validationResult = await _integrityVerifier.validateFinalIntegrity(
         ftp: ftp,
@@ -190,7 +199,6 @@ class FtpDestinationService implements IFtpService {
         enableReadBackValidation:
             uploadResult.resumed || config.enableReadBackValidation,
       );
-      UploadCancellation.throwIfCancelled(isCancelled);
       if (!validationResult.isValid) {
         // A missing HASH/SIZE or interrupted read-back is not corruption.
         // Preserve the partial so the same attempt can validate it again.
@@ -206,8 +214,8 @@ class FtpDestinationService implements IFtpService {
           ),
         );
       }
-      UploadCancellation.throwIfCancelled(isCancelled);
 
+      progress.report(0.99, 'Publicando arquivo no servidor FTP');
       final renamed = await ftp.rename(remotePartName, fileName);
       if (!renamed) {
         throw Exception(
@@ -215,18 +223,18 @@ class FtpDestinationService implements IFtpService {
           'Verifique permissões no servidor FTP.',
         );
       }
-
-      UploadCancellation.throwIfCancelled(isCancelled);
+      published = true;
 
       if (sha256Hash != null) {
         await _integrityVerifier.uploadSidecar(ftp, fileName, sha256Hash);
       }
 
       cancellationWatcher?.cancel();
+      progressHeartbeat.cancel();
       await _disconnectCompletedUpload(ftp);
       ftpConnected = false;
       ftp = null;
-      UploadCancellation.throwIfCancelled(isCancelled);
+      progress.report(1, 'Enviando para FTP');
 
       stopwatch.stop();
 
@@ -252,13 +260,53 @@ class FtpDestinationService implements IFtpService {
       );
     } on Object catch (e, stackTrace) {
       cancellationWatcher?.cancel();
+      progressHeartbeat.cancel();
+      if (published) {
+        LoggerService.warning(
+          '$ctx FTP já publicado; ignorando erro pós-confirmação: $e',
+          e,
+          stackTrace,
+        );
+        stopwatch.stop();
+        return rd.Success(
+          FtpUploadResult(
+            remotePath: p.posix.join(
+              config.remotePath == '/' ? '' : config.remotePath,
+              fileName,
+            ),
+            fileSize: fileSize,
+            duration: stopwatch.elapsed,
+            sha256: sha256Hash,
+            hashDurationMs: sha256Hash != null
+                ? hashStopwatch.elapsedMilliseconds
+                : null,
+          ),
+        );
+      }
       ftp?.abort();
       ftpConnected = false;
       if (e is UploadCancelledException || (isCancelled?.call() ?? false)) {
         if (!config.keepPartOnCancel) {
           await _deleteCancelledPart(config, remotePartName);
         }
-        LoggerService.info('$ctx Upload FTP cancelado pelo usuário');
+        LoggerService.info(
+          storCompleted
+              ? '$ctx Upload FTP interrompido durante a confirmação'
+              : '$ctx Upload FTP cancelado',
+        );
+        if (storCompleted) {
+          return rd.Failure(
+            BackupFailure(
+              message: config.keepPartOnCancel
+                  ? 'Envio ao FTP interrompido durante a confirmação no '
+                        'servidor. O arquivo parcial (.part) foi mantido '
+                        'para retomada.'
+                  : 'Envio ao FTP interrompido durante a confirmação no '
+                        'servidor.',
+              code: FailureCodes.uploadCancelled,
+            ),
+          );
+        }
         return UploadCancellation.cancelledResult();
       }
       if (e is FtpResumeNotSupportedPolicyException) {
@@ -273,6 +321,7 @@ class FtpDestinationService implements IFtpService {
       );
     } finally {
       cancellationWatcher?.cancel();
+      progressHeartbeat.cancel();
       if (ftp != null && ftpConnected) {
         try {
           await ftp.disconnect();
@@ -479,4 +528,22 @@ class FtpDestinationService implements IFtpService {
   }) {
     return _retention.cleanOldBackups(config: config);
   }
+}
+
+class _FtpUploadProgress {
+  _FtpUploadProgress(this._onProgress);
+
+  final UploadProgressCallback? _onProgress;
+  double value = 0;
+  String? step;
+
+  void report(double progress, [String? stepOverride]) {
+    value = progress;
+    if (stepOverride != null && stepOverride.isNotEmpty) {
+      step = stepOverride;
+    }
+    _onProgress?.call(value, stepOverride ?? step);
+  }
+
+  void ping() => _onProgress?.call(value, step);
 }
