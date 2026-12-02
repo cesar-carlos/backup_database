@@ -1219,10 +1219,16 @@ class SchedulerService
           step = 'Enviando para $totalDestinations destinos: $step';
         }
         final hasUploadPrefix =
-            step.contains('Enviando') || step.contains('Retomando');
-        final isComplete = p >= 0.99;
-        final message = isComplete && hasUploadPrefix
+            step.contains('Enviando') ||
+            step.contains('Retomando') ||
+            step.contains('Confirmando') ||
+            step.contains('Publicando');
+        final isConfirmed = p >= 1;
+        final isFinalizing = p >= 0.99 && !isConfirmed;
+        final message = isConfirmed && hasUploadPrefix
             ? '$step concluído ✓'
+            : isFinalizing
+            ? (stepOverride ?? '$step — confirmando no servidor')
             : hasUploadPrefix
             ? '$step — $pct%'
             : '$pct%';

@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:io';
 
 import 'package:backup_database/core/constants/app_constants.dart';
+import 'package:backup_database/core/constants/destination_retry_constants.dart';
 import 'package:backup_database/core/errors/failure_codes.dart';
 import 'package:backup_database/core/errors/ftp_failure.dart';
 import 'package:backup_database/core/utils/logger_service.dart';
@@ -55,6 +56,15 @@ class FtpUploader {
     });
   }
 
+  /// Repeats the latest progress so the scheduler watchdog does not treat
+  /// a long 226/SIZE/RNTO wait as a hung backup.
+  Timer startProgressHeartbeat({
+    required void Function() ping,
+    Duration interval = StepTimeoutConstants.ftpConfirmHeartbeat,
+  }) {
+    return Timer.periodic(interval, (_) => ping());
+  }
+
   Future<FtpPartUploadResult> performUploadWithResume({
     required FTPConnect ftp,
     required File sourceFile,
@@ -76,7 +86,10 @@ class FtpUploader {
       if (isCancelled != null && isCancelled()) {
         throw const UploadCancelledException();
       }
-      onProgress?.call(progressPercent / 100, stepOverride);
+      // STOR 100% is only the last byte / 226 — confirmation (SIZE/RNTO)
+      // still follows. Cap here so the UI does not say "concluído".
+      final normalized = progressPercent >= 100 ? 0.99 : progressPercent / 100;
+      onProgress?.call(normalized, stepOverride);
     }
 
     final remoteSize = await ftp.sizeFile(remotePartName);

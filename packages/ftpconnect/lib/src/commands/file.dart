@@ -167,7 +167,9 @@ class FTPFile {
       final stream = file.openRead(offset).map((chunk) {
         resetIdleTimer();
         sent += chunk.length;
-        onProgress?.call(size == 0 ? 100 : sent * 100 / size, sent, size);
+        // 100% is reserved for the server 226/250; last byte is still 99.
+        final percent = size == 0 || sent >= size ? 99.0 : sent * 100 / size;
+        onProgress?.call(percent, sent, size);
         return chunk;
       });
       // Bound a blocked writer and destroy its socket before returning failure.
@@ -188,6 +190,7 @@ class FTPFile {
       if (sent != size) {
         throw FTPConnectException('Local file changed during upload');
       }
+      onProgress?.call(100, sent, size);
       return true;
     } catch (_) {
       // A late 226/426 must not become the reply to a cleanup/retry command.

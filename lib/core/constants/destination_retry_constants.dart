@@ -13,6 +13,10 @@ class StepTimeoutConstants {
 
   static const Duration ftpConnection = Duration(seconds: 15);
   static const Duration uploadFtp = Duration(minutes: 60);
+
+  /// Keep-alive of backup progress while FTP waits for 226/SIZE/RNTO.
+  /// Must stay below the scheduler watchdog heartbeat (10 minutes).
+  static const Duration ftpConfirmHeartbeat = Duration(seconds: 30);
   static const Duration uploadHttp = Duration(minutes: 5);
   static const Duration compression = Duration(hours: 2);
   static const Duration backupDefault = Duration(hours: 2);
