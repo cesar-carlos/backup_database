@@ -5,6 +5,21 @@
     <link>https://github.com/cesar-carlos/backup_database/releases</link>
     <description>Backup Database updates feed</description>
     <item>
+      <title>Version 3.6.17</title>
+      <pubDate>Wed, 02 Dec 2026 19:52:47 +0000</pubDate>
+      <description>## Summary
+- A interface administrativa passa a gravar no SQLite compartilhado com o servico Windows.
+- O servico concede Authenticated Users Modify no banco e na pasta data, e alinha WAL/SHM.
+- Corrige SqliteException(8) ao salvar configuracoes (Sybase, SQL Server, Postgres, Firebird).
+
+## Instalacao no cliente
+1. Instale BackupDatabase-Setup-3.6.17.exe
+2. Reinicie o servico BackupDatabaseService
+3. Feche e abra a interface
+4. Salve novamente a configuracao</description>
+      <enclosure url="https://github.com/cesar-carlos/backup_database/releases/download/v3.6.17/BackupDatabase-Setup-3.6.17.exe" sparkle:version="3.6.17" sparkle:os="windows" length="44443736" type="application/octet-stream" sha256="2afe1b5bf842ad64cff59d322c55f2c8e7aacba4507a3f23f9a7a9d253ee0a3e" />
+    </item>
+    <item>
       <title>Version 3.6.16</title>
       <pubDate>Fri, 20 Nov 2026 18:50:25 +0000</pubDate>
       <description>## Correções e melhorias
@@ -875,12 +890,6 @@ O workflow `update-appcast.yml` rodará automaticamente após esta release ser p
       <pubDate>Tue, 31 Mar 2026 13:50:13 +0000</pubDate>
       <description>**Full Changelog**: https://github.com/cesar-carlos/backup_database/compare/v2.4.0...v2.4.1</description>
       <enclosure url="https://github.com/cesar-carlos/backup_database/releases/download/v2.4.1/BackupDatabase-Setup-2.4.1.exe" sparkle:version="2.4.1" sparkle:os="windows" length="38919369" type="application/octet-stream" sha256="371301bf00e63ab8eab705f26774aa5432cf908a99adebafa8d3dce0d97c06b2" />
-    </item>
-    <item>
-      <title>Version 2.4.0</title>
-      <pubDate>Tue, 24 Mar 2026 19:21:04 +0000</pubDate>
-      <description>Automatic update via GitHub Release.</description>
-      <enclosure url="https://github.com/cesar-carlos/backup_database/releases/download/v2.4.0/BackupDatabase-Setup-2.4.0.exe" sparkle:version="2.4.0" sparkle:os="windows" length="38904494" type="application/octet-stream" sha256="3dea0639ff3de39ff5c61d312c42f522b724e80276bf2689653a536aa0f5b09b" />
     </item>
   </channel>
 </rss>
