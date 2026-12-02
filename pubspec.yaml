@@ -1,5 +1,5 @@
 name: backup_database
-version: 3.6.17
+version: 3.6.18
 publish_to: none
 
 environment:
