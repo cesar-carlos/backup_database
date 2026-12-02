@@ -1,5 +1,5 @@
 #define MyAppName "Backup Database"
-#define MyAppVersion "3.6.16"
+#define MyAppVersion "3.6.17"
 #define MyAppPublisher "Backup Database"
 #define MyAppURL "https://github.com/cesar-carlos/backup_database"
 #define MyAppExeName "backup_database.exe"
@@ -119,6 +119,7 @@ Name: "openfirewall"; Description: "{cm:FirewallTask}"; GroupDescription: "{cm:F
 
 [Dirs]
 Name: "{commonappdata}\BackupDatabase\config"
+Name: "{commonappdata}\BackupDatabase\data"; Permissions: authusers-modify
 
 [Files]
 Source: "..\build\windows\x64\runner\Release\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs

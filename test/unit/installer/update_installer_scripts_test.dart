@@ -703,6 +703,13 @@ void main() {
           isTrue,
         );
 
+        expect(
+          iss.section('Dirs'),
+          contains(
+            r'Name: "{commonappdata}\BackupDatabase\data"; Permissions: authusers-modify',
+          ),
+        );
+
         final uninstallDelete = iss.section('UninstallDelete');
         expect(
           uninstallDelete,

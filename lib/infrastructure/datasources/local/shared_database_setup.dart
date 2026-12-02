@@ -10,6 +10,8 @@ void configureSharedDatabase(
   bool synchronizeWindowsPermissions = false,
   void Function(String) synchronizeSidecarAccess =
       synchronizeDatabaseSidecarAccess,
+  void Function(String) grantInteractiveWriteAccess =
+      grantInteractiveSqliteWriteAccess,
 }) {
   database.execute('PRAGMA busy_timeout = 5000');
   if (Platform.isLinux) {
@@ -32,11 +34,14 @@ void configureSharedDatabase(
               .firstWhere((row) => row['name'] == 'main')['file']
           as String;
   if (path.isEmpty) return;
-  // Materialize WAL/SHM under the executor account before copying the existing
-  // database DACL. Never add Everyone/Users permissions or copy owner/SACL.
+  // Materialize WAL/SHM under the executor account before aligning ACLs.
+  // Authenticated Users get Modify so the administrative UI (non-elevated)
+  // can write the machine-scope database. Owner/SACL are never copied, and
+  // Everyone is never added.
   database.execute('BEGIN IMMEDIATE');
   try {
     try {
+      grantInteractiveWriteAccess(path);
       synchronizeSidecarAccess(path);
     } on Object catch (error, stackTrace) {
       // ACL alignment improves UI access, but is not a prerequisite for the
@@ -50,6 +55,70 @@ void configureSharedDatabase(
     }
   } finally {
     database.execute('ROLLBACK');
+  }
+}
+
+/// Grants Authenticated Users Modify on the database file and its directory.
+///
+/// ProgramData defaults give `BUILTIN\Users` only Read & Execute on files
+/// created by LocalSystem. The administrative UI then opens the SQLite file
+/// and fails on the first write with `SqliteException(8)` (readonly).
+void grantInteractiveSqliteWriteAccess(String databasePath) {
+  final result = Process.runSync(
+    'powershell.exe',
+    [
+      '-NoProfile',
+      '-NonInteractive',
+      '-WindowStyle',
+      'Hidden',
+      '-Command',
+      r'''
+$ErrorActionPreference = 'Stop'
+$path = $env:BACKUP_DATABASE_ACL_SOURCE
+$authUsers = New-Object System.Security.Principal.SecurityIdentifier 'S-1-5-11'
+$modify = [System.Security.AccessControl.FileSystemRights]::Modify
+$allow = [System.Security.AccessControl.AccessControlType]::Allow
+$inherit = [System.Security.AccessControl.InheritanceFlags]::ContainerInherit -bor [System.Security.AccessControl.InheritanceFlags]::ObjectInherit
+$propagate = [System.Security.AccessControl.PropagationFlags]::None
+
+function Test-HasModify($acl) {
+  foreach ($rule in $acl.GetAccessRules($true, $true, [System.Security.Principal.SecurityIdentifier])) {
+    if ($rule.IdentityReference -ne $authUsers) { continue }
+    if ($rule.AccessControlType -ne $allow) { continue }
+    if (($rule.FileSystemRights -band $modify) -eq $modify) { return $true }
+  }
+  return $false
+}
+
+function Grant-FileModify([string]$target) {
+  if (-not [System.IO.File]::Exists($target)) { return }
+  $acl = [System.IO.File]::GetAccessControl($target)
+  if (Test-HasModify $acl) { return }
+  $rule = New-Object System.Security.AccessControl.FileSystemAccessRule($authUsers, $modify, $allow)
+  $acl.AddAccessRule($rule) | Out-Null
+  [System.IO.File]::SetAccessControl($target, $acl)
+}
+
+function Grant-DirectoryModify([string]$target) {
+  if (-not [System.IO.Directory]::Exists($target)) { return }
+  $acl = [System.IO.Directory]::GetAccessControl($target)
+  if (Test-HasModify $acl) { return }
+  $rule = New-Object System.Security.AccessControl.FileSystemAccessRule($authUsers, $modify, $inherit, $propagate, $allow)
+  $acl.AddAccessRule($rule) | Out-Null
+  [System.IO.Directory]::SetAccessControl($target, $acl)
+}
+
+Grant-FileModify $path
+$dir = [System.IO.Path]::GetDirectoryName($path)
+if ($dir) { Grant-DirectoryModify $dir }
+''',
+    ],
+    environment: {'BACKUP_DATABASE_ACL_SOURCE': databasePath},
+  );
+  if (result.exitCode != 0) {
+    throw StateError(
+      'Não foi possível conceder escrita SQLite à interface: ${result.stderr}',
+    );
   }
 }
 

@@ -60,9 +60,12 @@ Serviços sem essa capacidade continuam usando a espera pela resposta final.
 A interface não espelha a lista de conexões TCP do serviço.
 
 As conexões compartilham SQLite em WAL, com espera de até cinco segundos pelo
-escritor. O executor tenta copiar a DACL do banco para os arquivos WAL/SHM sem
-adicionar usuários. Se esse ajuste falhar, registra um aviso e mantém os backups
-funcionando; o acesso da interface pode exigir corrigir as permissões existentes.
+escritor. O executor concede Modify a Authenticated Users no arquivo `.db` e na
+pasta `data`, depois copia essa DACL para WAL/SHM. Sem isso, o padrão de
+ProgramData deixa `Users` só com leitura nos arquivos criados pelo LocalSystem e
+a interface falha com `SqliteException(8)` (readonly). Everyone não é adicionado
+e owner/SACL não são copiados. Se o ajuste falhar, registra um aviso e mantém os
+backups funcionando; o acesso da interface pode exigir corrigir as permissões.
 
 O auto update é coordenado pelo serviço. A interface administrativa bloqueia a
 instalação própria, pois consultar um snapshot de serviço ocioso não impede que um

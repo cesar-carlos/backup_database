@@ -74,6 +74,61 @@ foreach ($suffix in @('-wal', '-shm')) {
     }
   }, skip: !Platform.isWindows);
 
+  test(
+    'executor grants Authenticated Users modify on the database and WAL',
+    () async {
+      final database = sqlite.sqlite3.open(file.path);
+      try {
+        configureSharedDatabase(
+          database,
+          synchronizeWindowsPermissions: true,
+        );
+        database.execute('CREATE TABLE acl_probe (value INTEGER)');
+        final check = await Process.run(
+          'powershell.exe',
+          [
+            '-NoProfile',
+            '-NonInteractive',
+            '-Command',
+            r'''
+$ErrorActionPreference = 'Stop'
+$path = $env:BACKUP_DATABASE_ACL_SOURCE
+$authUsers = New-Object System.Security.Principal.SecurityIdentifier 'S-1-5-11'
+$modify = [System.Security.AccessControl.FileSystemRights]::Modify
+function Test-HasModify($target, [bool]$directory) {
+  $acl = if ($directory) {
+    [System.IO.Directory]::GetAccessControl($target)
+  } else {
+    [System.IO.File]::GetAccessControl($target)
+  }
+  foreach ($rule in $acl.GetAccessRules($true, $true, [System.Security.Principal.SecurityIdentifier])) {
+    if ($rule.IdentityReference -ne $authUsers) { continue }
+    if ($rule.AccessControlType -ne 'Allow') { continue }
+    if (($rule.FileSystemRights -band $modify) -eq $modify) { return $true }
+  }
+  return $false
+}
+if (-not (Test-HasModify $path $false)) { throw 'database missing Authenticated Users Modify' }
+$dir = [System.IO.Path]::GetDirectoryName($path)
+if (-not (Test-HasModify $dir $true)) { throw 'directory missing Authenticated Users Modify' }
+foreach ($suffix in @('-wal', '-shm')) {
+  $target = $path + $suffix
+  if ([System.IO.File]::Exists($target) -and -not (Test-HasModify $target $false)) {
+    throw "$suffix missing Authenticated Users Modify"
+  }
+}
+''',
+          ],
+          environment: {'BACKUP_DATABASE_ACL_SOURCE': file.path},
+        );
+        expect(check.exitCode, 0, reason: check.stderr.toString());
+      } finally {
+        database.close();
+      }
+    },
+    skip: !Platform.isWindows,
+  );
+
   test('executor remains usable when Windows ACL synchronization fails', () {
     final database = sqlite.sqlite3.open(file.path);
     try {
@@ -81,6 +136,7 @@ foreach ($suffix in @('-wal', '-shm')) {
       configureSharedDatabase(
         database,
         synchronizeWindowsPermissions: true,
+        grantInteractiveWriteAccess: (_) {},
         synchronizeSidecarAccess: (_) {
           attempted = true;
           throw const ProcessException('powershell.exe', [], 'Unavailable');
