@@ -5,6 +5,21 @@
     <link>https://github.com/cesar-carlos/backup_database/releases</link>
     <description>Backup Database updates feed</description>
     <item>
+      <title>Version 3.6.19</title>
+      <pubDate>Wed, 02 Dec 2026 20:46:25 +0000</pubDate>
+      <description>## Summary
+- O envio FTP deixa de marcar concluido em 95% antes da confirmacao do servidor.
+- O progresso permanece em 99% com heartbeat enquanto SIZE/RNTO rodam, evitando o watchdog cancelar o backup.
+- O arquivo .part so vira o artefato final depois do rename; se a confirmacao for interrompida, o parcial fica para retomada.
+
+## Instalacao no cliente
+1. Instale BackupDatabase-Setup-3.6.19.exe
+2. Reinicie o servico BackupDatabaseService
+3. Feche e abra a interface
+4. Envie um backup FTP e confirme que o .part some e o arquivo final aparece</description>
+      <enclosure url="https://github.com/cesar-carlos/backup_database/releases/download/v3.6.19/BackupDatabase-Setup-3.6.19.exe" sparkle:version="3.6.19" sparkle:os="windows" length="44453227" type="application/octet-stream" sha256="98cbf3c38823430a80c44f46fb7ff3fd2ed0ec945d4ea2c42004df702da9c871" />
+    </item>
+    <item>
       <title>Version 3.6.18</title>
       <pubDate>Wed, 02 Dec 2026 20:28:22 +0000</pubDate>
       <description>## Summary
@@ -894,12 +909,6 @@ O workflow `update-appcast.yml` rodará automaticamente após esta release ser p
       <pubDate>Sun, 19 Apr 2026 17:07:40 +0000</pubDate>
       <description>**Full Changelog**: https://github.com/cesar-carlos/backup_database/compare/v3.0.1...v3.0.1</description>
       <enclosure url="https://github.com/cesar-carlos/backup_database/releases/download/v3.0.1/BackupDatabase-Setup-3.0.1.exe" sparkle:version="3.0.1" sparkle:os="windows" length="39020908" type="application/octet-stream" sha256="56e7e0cf0820cc8639ab87f2f72d26ab3d57866b67eaa4befcd04dea78f7cbab" />
-    </item>
-    <item>
-      <title>Version 3.0.0</title>
-      <pubDate>Sun, 19 Apr 2026 04:12:44 +0000</pubDate>
-      <description>**Full Changelog**: https://github.com/cesar-carlos/backup_database/compare/v3.0.0...v3.0.0</description>
-      <enclosure url="https://github.com/cesar-carlos/backup_database/releases/download/v3.0.0/BackupDatabase-Setup-3.0.0.exe" sparkle:version="3.0.0" sparkle:os="windows" length="38951332" type="application/octet-stream" sha256="b24b25f29106e36a12db371ab3362ed61d2be63ce5ae679fe6c10de7c671980d" />
     </item>
   </channel>
 </rss>
