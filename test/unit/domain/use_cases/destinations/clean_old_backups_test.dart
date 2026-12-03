@@ -57,9 +57,12 @@ void main() {
       ]);
 
       expect(result.getOrThrow().googleDriveDeleted, 2);
-      final config = verify(
-        () => drive.cleanOldBackups(config: captureAny(named: 'config')),
-      ).captured.single as GoogleDriveDestinationConfig;
+      final config =
+          verify(
+                () =>
+                    drive.cleanOldBackups(config: captureAny(named: 'config')),
+              ).captured.single
+              as GoogleDriveDestinationConfig;
       expect(config.retentionDays, 5);
     },
   );
