@@ -5,6 +5,22 @@
     <link>https://github.com/cesar-carlos/backup_database/releases</link>
     <description>Backup Database updates feed</description>
     <item>
+      <title>Version 3.6.20</title>
+      <pubDate>Thu, 03 Dec 2026 20:06:34 +0000</pubDate>
+      <description>## Summary
+- Cada destino respeita os dias de retencao configurados; cadeias Sybase ilimitadas nao sao apagadas.
+- Artefatos parciais ou corrompidos deixam de sobreviver ao upload e de serem removidos no lugar errado.
+- Dropbox e Nextcloud enviam para `.uploading` e so publicam o nome final depois da integridade; cancelar remove so o staging.
+- FTP grava backups novos em pasta `yyyy-MM-dd` e continua limpando o layout plano antigo.
+
+## Instalacao no cliente
+1. Instale BackupDatabase-Setup-3.6.20.exe
+2. Reinicie o servico BackupDatabaseService
+3. Feche e abra a interface
+4. Envie um backup FTP e confirme a pasta da data; cancele um upload Dropbox/Nextcloud e confirme que o arquivo final anterior permanece</description>
+      <enclosure url="https://github.com/cesar-carlos/backup_database/releases/download/v3.6.20/BackupDatabase-Setup-3.6.20.exe" sparkle:version="3.6.20" sparkle:os="windows" length="44470047" type="application/octet-stream" sha256="17d521e9eb1ddf8dcbcd5549dbde275472eeaf5a2a505c85bc459d18d82326e9" />
+    </item>
+    <item>
       <title>Version 3.6.19</title>
       <pubDate>Wed, 02 Dec 2026 20:46:25 +0000</pubDate>
       <description>## Summary
@@ -903,12 +919,6 @@ O workflow `update-appcast.yml` rodará automaticamente após esta release ser p
 
 **Full Changelog**: https://github.com/cesar-carlos/backup_database/compare/v3.0.1...v3.1.0</description>
       <enclosure url="https://github.com/cesar-carlos/backup_database/releases/download/v3.1.0/BackupDatabase-Setup-3.1.0.exe" sparkle:version="3.1.0" sparkle:os="windows" length="38182885" type="application/octet-stream" sha256="d3632678f6e1b73af1606caa43dbee970cc8243a9791111441ac686632f14c68" />
-    </item>
-    <item>
-      <title>Version 3.0.1</title>
-      <pubDate>Sun, 19 Apr 2026 17:07:40 +0000</pubDate>
-      <description>**Full Changelog**: https://github.com/cesar-carlos/backup_database/compare/v3.0.1...v3.0.1</description>
-      <enclosure url="https://github.com/cesar-carlos/backup_database/releases/download/v3.0.1/BackupDatabase-Setup-3.0.1.exe" sparkle:version="3.0.1" sparkle:os="windows" length="39020908" type="application/octet-stream" sha256="56e7e0cf0820cc8639ab87f2f72d26ab3d57866b67eaa4befcd04dea78f7cbab" />
     </item>
   </channel>
 </rss>
