@@ -1,4 +1,5 @@
 import 'package:backup_database/core/errors/google_drive_failure.dart';
+import 'package:backup_database/core/utils/backup_retention_artifacts.dart';
 import 'package:backup_database/core/utils/logger_service.dart';
 import 'package:backup_database/core/utils/retention_cutoff.dart';
 import 'package:backup_database/domain/entities/backup_destination.dart';
@@ -57,6 +58,36 @@ class GoogleDriveRetention {
       );
 
       final items = await _listChildren(mainFolderId);
+      final folderChildren = <String, List<drive.File>>{};
+      final chainArtifacts = <BackupRetentionArtifact>[];
+      for (final item in items) {
+        final name = item.name;
+        if (name == null || name.isEmpty) continue;
+        if (RetentionCutoff.isDateFolderName(name) &&
+            (item.mimeType == null || _isFolder(item))) {
+          final folderId = item.id;
+          if (folderId == null || folderId.isEmpty) continue;
+          final children = await _listChildren(folderId);
+          folderChildren[folderId] = children;
+          final folderDate = RetentionCutoff.parseIsoDate(name);
+          for (final child in children) {
+            _collectChainArtifact(
+              chainArtifacts,
+              child,
+              folderDate: folderDate,
+            );
+          }
+          continue;
+        }
+        if (!_isFolder(item)) {
+          _collectChainArtifact(chainArtifacts, item);
+        }
+      }
+      final protectedChain = BackupRetentionArtifacts.protectedNames(
+        artifacts: chainArtifacts,
+        cutoff: cutoffDate,
+      );
+
       var deletedCount = 0;
       Object? cleanupError;
 
@@ -66,6 +97,8 @@ class GoogleDriveRetention {
             item: item,
             cutoffDate: cutoffDate,
             protectedShortIds: config.protectedBackupIdShortPrefixes,
+            protectedChainNames: protectedChain,
+            preloadedChildren: folderChildren[item.id ?? ''],
           );
         } on Object catch (e) {
           cleanupError = e;
@@ -109,6 +142,8 @@ class GoogleDriveRetention {
     required drive.File item,
     required DateTime cutoffDate,
     required Set<String> protectedShortIds,
+    required Set<String> protectedChainNames,
+    List<drive.File>? preloadedChildren,
   }) async {
     final name = item.name;
     if (name == null || name.isEmpty) return 0;
@@ -124,23 +159,62 @@ class GoogleDriveRetention {
       return _deleteExpiredFolder(
         folderId: itemId,
         folderName: name,
+        folderDate: folderDate,
+        cutoffDate: cutoffDate,
         protectedShortIds: protectedShortIds,
+        protectedChainNames: protectedChainNames,
+        preloadedChildren: preloadedChildren,
       );
     }
 
     if (_isFolder(item)) return 0;
 
+    return _deleteExpiredFile(
+      file: item,
+      parentName: null,
+      cutoffDate: cutoffDate,
+      protectedShortIds: protectedShortIds,
+      protectedChainNames: protectedChainNames,
+    );
+  }
+
+  Future<int> _deleteExpiredFile({
+    required drive.File file,
+    required String? parentName,
+    required DateTime cutoffDate,
+    required Set<String> protectedShortIds,
+    required Set<String> protectedChainNames,
+  }) async {
+    final name = file.name;
+    final fileId = file.id;
+    if (name == null || name.isEmpty || fileId == null || fileId.isEmpty) {
+      return 0;
+    }
+    if (!BackupRetentionArtifacts.looksLikeBackupArtifact(
+      name,
+      parentName: parentName,
+    )) {
+      return 0;
+    }
     if (ProtectedBackupFile.matchesName(name, protectedShortIds)) {
       LoggerService.debug(
         'Arquivo Google Drive protegido (retenção Sybase): $name',
       );
       return 0;
     }
+    if (BackupRetentionArtifacts.isProtectedName(name, protectedChainNames)) {
+      LoggerService.debug(
+        'Arquivo Google Drive protegido (cadeia de restore): $name',
+      );
+      return 0;
+    }
 
-    final fileDate = _fileDate(item);
+    final fileDate = parentName != null
+        ? RetentionCutoff.parseIsoDate(parentName) ?? _fileDate(file)
+        : _fileDate(file);
     if (fileDate == null || !fileDate.isBefore(cutoffDate)) return 0;
 
-    await _deleteById(itemId);
+    await _deleteById(fileId);
     LoggerService.debug('Arquivo Google Drive removido: $name');
     return 1;
   }
@@ -148,39 +222,47 @@ class GoogleDriveRetention {
   Future<int> _deleteExpiredFolder({
     required String folderId,
     required String folderName,
+    required DateTime folderDate,
+    required DateTime cutoffDate,
     required Set<String> protectedShortIds,
+    required Set<String> protectedChainNames,
+    List<drive.File>? preloadedChildren,
   }) async {
-    final children = await _listChildren(folderId);
-    if (ProtectedBackupFile.anyMatches(
-      children.map((file) => file.name),
-      protectedShortIds,
-    )) {
-      LoggerService.debug(
-        'Pasta Google Drive protegida (retenção Sybase): $folderName',
-      );
-      return 0;
-    }
+    final children = preloadedChildren ?? await _listChildren(folderId);
 
     var deletedCount = 0;
-    var skippedProtected = false;
+    var keepFolder = false;
     for (final child in children) {
       final childId = child.id;
-      if (childId == null || childId.isEmpty) continue;
+      if (childId == null || childId.isEmpty) {
+        keepFolder = true;
+        continue;
+      }
       if (_isFolder(child)) {
         final nestedDeleted = await _deleteExpiredFolder(
           folderId: childId,
           folderName: child.name ?? childId,
+          folderDate: folderDate,
+          cutoffDate: cutoffDate,
           protectedShortIds: protectedShortIds,
+          protectedChainNames: protectedChainNames,
         );
-        if (nestedDeleted == 0) skippedProtected = true;
+        if (nestedDeleted == 0) keepFolder = true;
         deletedCount += nestedDeleted;
         continue;
       }
-      await _deleteById(childId);
-      deletedCount++;
+      final removed = await _deleteExpiredFile(
+        file: child,
+        parentName: folderName,
+        cutoffDate: cutoffDate,
+        protectedShortIds: protectedShortIds,
+        protectedChainNames: protectedChainNames,
+      );
+      if (removed == 0) keepFolder = true;
+      deletedCount += removed;
     }
 
-    if (skippedProtected) {
+    if (keepFolder) {
       LoggerService.debug(
         'Pasta Google Drive mantida (conteúdo protegido): $folderName',
       );
@@ -191,6 +273,19 @@ class GoogleDriveRetention {
     deletedCount++;
     LoggerService.debug('Pasta deletada: $folderName');
     return deletedCount;
+  }
+
+  void _collectChainArtifact(
+    List<BackupRetentionArtifact> artifacts,
+    drive.File file, {
+    DateTime? folderDate,
+  }) {
+    final name = file.name;
+    if (name == null || name.isEmpty) return;
+    if (_isFolder(file)) return;
+    final date = folderDate ?? _fileDate(file);
+    if (date == null) return;
+    artifacts.add(BackupRetentionArtifact(name: name, date: date));
   }
 
   Future<List<drive.File>> _listChildren(String folderId) {

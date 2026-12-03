@@ -1,6 +1,7 @@
 import 'dart:io';
 
 import 'package:backup_database/core/errors/failure.dart';
+import 'package:backup_database/core/utils/backup_retention_artifacts.dart';
 import 'package:backup_database/core/utils/logger_service.dart';
 import 'package:backup_database/core/utils/retention_cutoff.dart';
 import 'package:backup_database/core/utils/sybase_backup_path_suffix.dart';
@@ -13,70 +14,6 @@ class LocalBackupRetention {
     : _clock = clock ?? DateTime.now;
 
   final DateTime Function() _clock;
-
-  /// Extensões reconhecidas como "arquivos de backup" (ou seus
-  /// derivados). Apenas arquivos cuja extensão termine com um destes
-  /// sufixos serão considerados pelo `cleanOldBackups`. Antes, o cleanup
-  /// apagava QUALQUER arquivo antigo na pasta — se o usuário tinha
-  /// outros arquivos lá, eram perdidos.
-  static const Set<String> _backupFileExtensions = {
-    '.bak', // SQL Server
-    '.trn', // SQL Server transaction log
-    '.dump', // PostgreSQL pg_dump
-    '.backup', // PostgreSQL backup
-    '.tar', // PostgreSQL pg_basebackup tar
-    '.db', // Sybase SA database file (usado em backups full)
-    '.log', // Sybase transaction log
-    '.sql', // SQL dump genérico
-    '.fbk', // Firebird gbak
-    '.nbk', // Firebird nbackup
-    '.gbk', // Firebird gbak (legado)
-    '.zip',
-    '.7z',
-    '.gz',
-    '.rar',
-    '.bz2',
-    '.xz',
-    '.zst',
-  };
-
-  /// Extensões fortemente associadas a dumps de SGBD. Sem data no nome
-  /// ainda podem expirar pelo mtime — um `.bak` legado sem timestamp
-  /// precisa ser limpo. Extensões ambíguas (`.sql`, `.log`, `.zip`…)
-  /// só entram na retenção com data no nome ou dentro de pasta
-  /// `yyyy-MM-dd`; senão um `schema.sql` / `error.log` no destino
-  /// seria apagado só porque é antigo.
-  static const Set<String> _strongBackupExtensions = {
-    '.bak',
-    '.trn',
-    '.dump',
-    '.backup',
-    '.fbk',
-    '.nbk',
-    '.gbk',
-  };
-
-  /// Identifica se o arquivo parece ser um artefato de backup (por
-  /// extensão). Cópias atômicas usam `arquivo.bak.tmp`; o lock do
-  /// destino já impede cleanup durante o upload, então leftovers
-  /// `.tmp` antigos devem entrar na retenção. `notes.txt.tmp` continua
-  /// fora (não termina com extensão de backup).
-  static bool _looksLikeBackupArtifact(String filePath) {
-    final fileName = p.basename(filePath);
-    var lower = fileName.toLowerCase();
-    if (lower.endsWith('.tmp')) {
-      lower = lower.substring(0, lower.length - 4);
-    }
-    if (lower.isEmpty) return false;
-    if (!_backupFileExtensions.any(lower.endsWith)) return false;
-
-    final parentIsDateFolder = RetentionCutoff.isDateFolderName(
-      p.basename(p.dirname(filePath)),
-    );
-    if (parentIsDateFolder) return true;
-    if (_strongBackupExtensions.any(lower.endsWith)) return true;
-    return RetentionCutoff.dateFromFileName(fileName) != null;
-  }
 
   Future<rd.Result<int>> cleanOldBackups({
     required LocalDestinationConfig config,
@@ -105,36 +42,117 @@ class LocalBackupRetention {
         'Retenção local: ${config.retentionDays} dia(s), '
         'excluindo anteriores a ${RetentionCutoff.formatIsoDate(cutoffDate)}',
       );
-      final protected = config.protectedBackupIdShortPrefixes;
+      final protectedIds = config.protectedBackupIdShortPrefixes;
 
-      var deletedCount = 0;
+      final files = <File>[];
+      final backupDirs = <Directory>[];
       var skippedNonBackup = 0;
       await for (final entity in directory.list(
         recursive: true,
         followLinks: false,
       )) {
-        if (entity is! File) continue;
-        // Filtro por extensão: protege arquivos do usuário que estejam
-        // na mesma pasta (configurações, anotações, etc.).
-        if (!_looksLikeBackupArtifact(entity.path)) {
-          skippedNonBackup++;
+        if (entity is File) {
+          if (!BackupRetentionArtifacts.looksLikeBackupArtifact(entity.path)) {
+            skippedNonBackup++;
+            continue;
+          }
+          files.add(entity);
           continue;
         }
-        if (protected.isNotEmpty &&
-            SybaseBackupPathSuffix.isPathProtected(entity.path, protected)) {
+        if (entity is Directory &&
+            BackupRetentionArtifacts.looksLikeBackupDirectory(
+              p.basename(entity.path),
+            )) {
+          backupDirs.add(entity);
+        }
+      }
+
+      files.removeWhere(
+        (file) => backupDirs.any((dir) => p.isWithin(dir.path, file.path)),
+      );
+
+      final chainArtifacts = <BackupRetentionArtifact>[];
+      final fileDates = <String, DateTime?>{};
+      for (final file in files) {
+        final stat = await file.stat();
+        final date = _artifactDate(file, stat);
+        fileDates[file.path] = date;
+        if (date != null && !_isTempCopy(file.path)) {
+          chainArtifacts.add(
+            BackupRetentionArtifact(name: p.basename(file.path), date: date),
+          );
+        }
+      }
+      final dirDates = <String, DateTime?>{};
+      for (final dir in backupDirs) {
+        final stat = await dir.stat();
+        final date = _directoryArtifactDate(dir, stat);
+        dirDates[dir.path] = date;
+        if (date != null) {
+          chainArtifacts.add(
+            BackupRetentionArtifact(name: p.basename(dir.path), date: date),
+          );
+        }
+      }
+      final protectedChain = BackupRetentionArtifacts.protectedNames(
+        artifacts: chainArtifacts,
+        cutoff: cutoffDate,
+      );
+
+      var deletedCount = 0;
+      for (final file in files) {
+        if (protectedIds.isNotEmpty &&
+            SybaseBackupPathSuffix.isPathProtected(file.path, protectedIds)) {
           LoggerService.debug(
-            'Arquivo protegido (cadeia Sybase): ${entity.path}',
+            'Arquivo protegido (cadeia Sybase): ${file.path}',
           );
           continue;
         }
-        final stat = await entity.stat();
-        final artifactDate = _artifactDate(entity, stat);
+        if (!_isTempCopy(file.path) &&
+            BackupRetentionArtifacts.isProtectedName(
+              p.basename(file.path),
+              protectedChain,
+            )) {
+          LoggerService.debug(
+            'Arquivo protegido (cadeia de restore): ${file.path}',
+          );
+          continue;
+        }
+        final artifactDate = fileDates[file.path];
         if (artifactDate == null || !artifactDate.isBefore(cutoffDate)) {
           continue;
         }
-        await entity.delete();
+        await file.delete();
         deletedCount++;
-        LoggerService.debug('Arquivo deletado: ${entity.path}');
+        LoggerService.debug('Arquivo deletado: ${file.path}');
+      }
+
+      backupDirs.sort((a, b) => b.path.length.compareTo(a.path.length));
+      for (final dir in backupDirs) {
+        if (!await dir.exists()) continue;
+        if (protectedIds.isNotEmpty &&
+            SybaseBackupPathSuffix.isPathProtected(dir.path, protectedIds)) {
+          LoggerService.debug(
+            'Diretório protegido (cadeia Sybase): ${dir.path}',
+          );
+          continue;
+        }
+        if (BackupRetentionArtifacts.isProtectedName(
+          p.basename(dir.path),
+          protectedChain,
+        )) {
+          LoggerService.debug(
+            'Diretório protegido (cadeia de restore): ${dir.path}',
+          );
+          continue;
+        }
+        final artifactDate = dirDates[dir.path];
+        if (artifactDate == null || !artifactDate.isBefore(cutoffDate)) {
+          continue;
+        }
+        await dir.delete(recursive: true);
+        deletedCount++;
+        LoggerService.debug('Diretório de backup deletado: ${dir.path}');
       }
 
       final emptyDirs = <Directory>[];
@@ -146,10 +164,10 @@ class LocalBackupRetention {
       }
       emptyDirs.sort((a, b) => b.path.length.compareTo(a.path.length));
       for (final dir in emptyDirs) {
-        final contents = await dir.list().toList();
+        final contents = await dir.list(followLinks: false).toList();
         if (contents.isEmpty) {
-          if (protected.isNotEmpty &&
-              SybaseBackupPathSuffix.isPathProtected(dir.path, protected)) {
+          if (protectedIds.isNotEmpty &&
+              SybaseBackupPathSuffix.isPathProtected(dir.path, protectedIds)) {
             LoggerService.debug(
               'Diretório protegido (cadeia Sybase): ${dir.path}',
             );
@@ -176,7 +194,21 @@ class LocalBackupRetention {
     }
   }
 
+  static bool _isTempCopy(String path) =>
+      p.basename(path).toLowerCase().endsWith('.tmp');
+
   static DateTime? _artifactDate(File entity, FileStat stat) {
+    final fromFolder = RetentionCutoff.parseIsoDate(
+      p.basename(p.dirname(entity.path)),
+    );
+    if (fromFolder != null) return fromFolder;
+    return RetentionCutoff.resolveArtifactDate(
+      name: p.basename(entity.path),
+      modified: stat.modified,
+    );
+  }
+
+  static DateTime? _directoryArtifactDate(Directory entity, FileStat stat) {
     final fromFolder = RetentionCutoff.parseIsoDate(
       p.basename(p.dirname(entity.path)),
     );

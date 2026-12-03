@@ -24,10 +24,14 @@ Map<String, dynamic> _folder(String name) => {
   'path_display': '/Backups/$name',
 };
 
-Map<String, dynamic> _file(String name, {String? clientModified}) => {
+Map<String, dynamic> _file(
+  String name, {
+  String? clientModified,
+  String? folder,
+}) => {
   '.tag': 'file',
   'name': name,
-  'path_display': '/Backups/$name',
+  'path_display': folder == null ? '/Backups/$name' : '/Backups/$folder/$name',
   'client_modified': ?clientModified,
 };
 
@@ -74,6 +78,18 @@ void main() {
             listCalls++;
             final path = (request.data as Map)['path'] as String;
             listPaths.add(path);
+            if (path != '/Backups') {
+              handler.resolve(
+                Response<dynamic>(
+                  requestOptions: request,
+                  data: {
+                    'entries': <Object>[],
+                    'has_more': false,
+                  },
+                ),
+              );
+              return;
+            }
             handler.resolve(
               Response<dynamic>(
                 requestOptions: request,
@@ -81,6 +97,7 @@ void main() {
                   'entries': [
                     _folder('2026-11-28'),
                     _file('db_full_2026-11-27T01-00-00.bak'),
+                    _file('db_full_2026-12-01T01-00-00.bak'),
                     _folder('README'),
                   ],
                   'has_more': true,
@@ -122,8 +139,76 @@ void main() {
         '/Backups/db_full_2026-11-27T01-00-00.bak',
         '/Backups/2026-11-27',
       ]);
-      expect(listCalls, 2);
-      expect(listPaths, ['/Backups']);
+      expect(listCalls, 4);
+      expect(listPaths, [
+        '/Backups',
+        '/Backups/2026-11-28',
+        '/Backups/2026-11-27',
+      ]);
+    },
+  );
+
+  test(
+    'should keep expired date folder when it still has a user file',
+    () async {
+      dio.interceptors.clear();
+      final removed = <String>[];
+      dio.interceptors.add(
+        InterceptorsWrapper(
+          onRequest: (request, handler) {
+            if (request.path.endsWith('/delete_v2')) {
+              removed.add((request.data as Map)['path'] as String);
+              handler.resolve(
+                Response<dynamic>(
+                  requestOptions: request,
+                  data: const <String, dynamic>{},
+                ),
+              );
+              return;
+            }
+            final path = (request.data as Map)['path'] as String;
+            handler.resolve(
+              Response<dynamic>(
+                requestOptions: request,
+                data: {
+                  'entries': path == '/Backups'
+                      ? [
+                          _folder('2026-11-27'),
+                          _file('db_full_2026-12-01T01-00-00.bak'),
+                        ]
+                      : [
+                          _file(
+                            'readme.txt',
+                            folder: '2026-11-27',
+                          ),
+                          _file(
+                            'db_full_2026-11-27T01-00-00.bak',
+                            folder: '2026-11-27',
+                          ),
+                        ],
+                  'has_more': false,
+                },
+              ),
+            );
+          },
+        ),
+      );
+
+      final result =
+          await DropboxRetention(
+            _Client(dio),
+            clock: () => DateTime(2026, 12, 3, 11, 15),
+          ).cleanOldBackups(
+            config: const DropboxDestinationConfig(
+              folderPath: '',
+              retentionDays: 5,
+            ),
+          );
+
+      expect(result.getOrNull(), 1);
+      expect(removed, [
+        '/Backups/2026-11-27/db_full_2026-11-27T01-00-00.bak',
+      ]);
     },
   );
 

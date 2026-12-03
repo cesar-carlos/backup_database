@@ -189,9 +189,14 @@ void main() {
       when(() => item.name).thenReturn('db_full_2026-11-27T09-00-00.bak');
       when(() => item.type).thenReturn(FTPEntryType.unknown);
       when(() => item.modifyTime).thenReturn(DateTime(2026, 11, 27, 9));
+      final newer = _Entry();
+      when(() => newer.name).thenReturn('db_full_2026-12-01T09-00-00.bak');
+      when(() => newer.type).thenReturn(FTPEntryType.unknown);
+      when(() => newer.modifyTime).thenReturn(DateTime(2026, 12, 1, 9));
       when(() => ftp.connect()).thenAnswer((_) async => true);
       when(() => ftp.changeDirectory('/backups')).thenAnswer((_) async => true);
-      when(() => ftp.listDirectoryContent()).thenAnswer((_) async => [item]);
+      when(() => ftp.listDirectoryContent())
+          .thenAnswer((_) async => [item, newer]);
       when(() => ftp.deleteFile(any())).thenAnswer((_) async => true);
 
       final result =
@@ -220,23 +225,31 @@ void main() {
     final ftp = _Client();
     final folder = _Entry();
     final keepFolder = _Entry();
-    final inner = _Entry();
+    final innerExpired = _Entry();
+    final innerKeep = _Entry();
     when(() => folder.name).thenReturn('2026-11-27');
     when(() => folder.type).thenReturn(FTPEntryType.dir);
     when(() => keepFolder.name).thenReturn('2026-11-28');
     when(() => keepFolder.type).thenReturn(FTPEntryType.dir);
-    when(() => inner.name).thenReturn('db_full_2026-11-27T09-00-00.bak');
-    when(() => inner.type).thenReturn(FTPEntryType.file);
+    when(() => innerExpired.name).thenReturn('db_full_2026-11-27T09-00-00.bak');
+    when(() => innerExpired.type).thenReturn(FTPEntryType.file);
+    when(() => innerKeep.name).thenReturn('db_full_2026-11-28T09-00-00.bak');
+    when(() => innerKeep.type).thenReturn(FTPEntryType.file);
     when(() => ftp.connect()).thenAnswer((_) async => true);
+    var cwd = '';
     when(() => ftp.changeDirectory(any())).thenAnswer((invocation) async {
       final dir = invocation.positionalArguments.first as String;
-      return dir == '/backups' || dir == '2026-11-27' || dir == '..';
+      if (dir == '..') {
+        cwd = '/backups';
+        return true;
+      }
+      cwd = dir;
+      return dir == '/backups' || dir == '2026-11-27' || dir == '2026-11-28';
     });
-    var listCalls = 0;
     when(() => ftp.listDirectoryContent()).thenAnswer((_) async {
-      listCalls++;
-      if (listCalls == 1) return [folder, keepFolder];
-      return [inner];
+      if (cwd == '2026-11-27') return [innerExpired];
+      if (cwd == '2026-11-28') return [innerKeep];
+      return [folder, keepFolder];
     });
     when(() => ftp.deleteFile(any())).thenAnswer((_) async => true);
     when(() => ftp.deleteEmptyDirectory('2026-11-27'))
@@ -259,7 +272,54 @@ void main() {
     expect(result.getOrNull(), 2);
     verify(() => ftp.deleteFile('db_full_2026-11-27T09-00-00.bak')).called(1);
     verify(() => ftp.deleteEmptyDirectory('2026-11-27')).called(1);
-    verifyNever(() => ftp.changeDirectory('2026-11-28'));
+    verify(() => ftp.changeDirectory('2026-11-28')).called(1);
+    verify(() => ftp.abort()).called(1);
+  });
+
+  test('should delete expired FTP sha256 sidecar with the backup', () async {
+    final ftp = _Client();
+    final backup = _Entry();
+    final sidecar = _Entry();
+    final newer = _Entry();
+    when(() => backup.name).thenReturn('db_full_2026-11-27T09-00-00.bak');
+    when(() => backup.type).thenReturn(FTPEntryType.file);
+    when(() => backup.modifyTime).thenReturn(DateTime(2026, 11, 27, 9));
+    when(
+      () => sidecar.name,
+    ).thenReturn('db_full_2026-11-27T09-00-00.bak.sha256');
+    when(() => sidecar.type).thenReturn(FTPEntryType.file);
+    when(() => sidecar.modifyTime).thenReturn(DateTime(2026, 11, 27, 9));
+    when(() => newer.name).thenReturn('db_full_2026-12-01T09-00-00.bak');
+    when(() => newer.type).thenReturn(FTPEntryType.file);
+    when(() => newer.modifyTime).thenReturn(DateTime(2026, 12, 1, 9));
+    when(() => ftp.connect()).thenAnswer((_) async => true);
+    when(() => ftp.changeDirectory('/backups')).thenAnswer((_) async => true);
+    when(
+      () => ftp.listDirectoryContent(),
+    ).thenAnswer((_) async => [backup, sidecar, newer]);
+    when(() => ftp.deleteFile(any())).thenAnswer((_) async => true);
+
+    final result =
+        await FtpRetention(
+          clientFactory: (_) => ftp,
+          clock: () => DateTime(2026, 12, 3, 11, 15),
+        ).cleanOldBackups(
+          config: const FtpDestinationConfig(
+            host: 'test',
+            username: 'u',
+            password: 'p',
+            remotePath: '/backups',
+            retentionDays: 5,
+          ),
+        );
+
+    expect(result.getOrNull(), 2);
+    verify(
+      () => ftp.deleteFile('db_full_2026-11-27T09-00-00.bak'),
+    ).called(1);
+    verify(
+      () => ftp.deleteFile('db_full_2026-11-27T09-00-00.bak.sha256'),
+    ).called(greaterThanOrEqualTo(1));
     verify(() => ftp.abort()).called(1);
   });
 

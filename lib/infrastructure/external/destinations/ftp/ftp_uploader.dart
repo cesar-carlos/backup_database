@@ -235,6 +235,14 @@ class FtpUploader {
     await ftp.setTransferType(TransferType.binary);
   }
 
+  Future<void> ensureSubdirectory(FTPConnect ftp, String name) async {
+    if (await ftp.changeDirectory(name)) return;
+    await _createRemoteDirectory(ftp, name);
+    if (!await ftp.changeDirectory(name)) {
+      throw Exception('Sem permissão para acessar diretório FTP: $name');
+    }
+  }
+
   Future<void> createRemoteDirectories(FTPConnect ftp, String path) async {
     final parts = path.split('/').where((p) => p.isNotEmpty).toList();
     final original = await ftp.currentDirectory();

@@ -26,6 +26,7 @@ import 'package:backup_database/domain/use_cases/destinations/send_to_google_dri
 import 'package:backup_database/domain/use_cases/destinations/send_to_nextcloud.dart';
 import 'package:path/path.dart' as p;
 import 'package:result_dart/result_dart.dart' as rd;
+import 'package:uuid/uuid.dart';
 
 class DestinationOrchestratorImpl implements IDestinationOrchestrator {
   const DestinationOrchestratorImpl({
@@ -287,6 +288,11 @@ class DestinationOrchestratorImpl implements IDestinationOrchestrator {
       'Enviando backup para FTP: ${destination.name} (${config.host})',
     );
 
+    final scheduledRunId = LogContext.runId;
+    final ftpRunId = (scheduledRunId != null && scheduledRunId.isNotEmpty)
+        ? scheduledRunId
+        : const Uuid().v4();
+
     final uploadResult = await executeResultWithRetry<FtpUploadResult>(
       maxAttempts: config.effectiveMaxAttempts,
       isCancelled: isCancelled,
@@ -300,7 +306,7 @@ class DestinationOrchestratorImpl implements IDestinationOrchestrator {
           customFileName: _buildCustomFileName(sourceFilePath, backupId),
           isCancelled: isCancelled,
           onProgress: onProgress,
-          runId: LogContext.runId,
+          runId: ftpRunId,
           destinationId: destination.id,
         );
       },

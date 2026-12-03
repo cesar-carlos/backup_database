@@ -2,6 +2,9 @@ import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:backup_database/core/constants/app_constants.dart';
+import 'package:backup_database/core/errors/dropbox_failure.dart';
+import 'package:backup_database/core/errors/failure_codes.dart';
+import 'package:backup_database/core/utils/logger_service.dart';
 import 'package:backup_database/core/utils/upload_cancellation.dart';
 import 'package:backup_database/domain/services/upload_progress_callback.dart';
 import 'package:backup_database/infrastructure/external/dio_upload_cancellation.dart';
@@ -25,6 +28,7 @@ class DropboxPersistentUpload {
     required String hash,
     bool Function()? isCancelled,
     UploadProgressCallback? onProgress,
+    void Function()? onFileCommitted,
   }) => store.run(
     ['dropbox', accountId, path.toLowerCase(), size, hash],
     (
@@ -135,12 +139,29 @@ class DropboxPersistentUpload {
           'cursor': {'session_id': session, 'offset': offset},
           'commit': dropboxUploadCommit(path),
         }, Uint8List(0));
+        onFileCommitted?.call();
         UploadCancellation.throwIfCancelled(cancellationRequested);
         final metadata = Map<String, dynamic>.from(response.data as Map);
         if (metadata['size'] != size ||
             metadata['content_hash'] != hash ||
             metadata['id'] is! String) {
-          throw StateError('Integridade Dropbox não confirmada.');
+          try {
+            await dio.post('/2/files/delete_v2', data: {'path': path});
+          } on Object catch (e, s) {
+            LoggerService.warning(
+              'Não foi possível remover upload Dropbox com integridade inválida: '
+              '$path',
+              e,
+              s,
+            );
+          }
+          await checkpoint.clear();
+          throw const DropboxFailure(
+            message:
+                'Falha de integridade no Dropbox: content_hash remoto '
+                'difere do arquivo local.',
+            code: FailureCodes.integrityValidationFailed,
+          );
         }
         await checkpoint.clear();
         return metadata;

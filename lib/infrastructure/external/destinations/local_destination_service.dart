@@ -158,16 +158,9 @@ class LocalDestinationService implements ILocalDestinationService {
 
         final destinationFile = File(destinationPath);
         if (await destinationFile.exists()) {
-          LoggerService.info('Arquivo de destino já existe, será sobrescrito');
-          try {
-            await destinationFile.delete();
-            LoggerService.info('Arquivo de destino antigo removido');
-          } on Object catch (e) {
-            throw FileSystemException(
-              destinationPath,
-              'Não foi possível remover arquivo existente: $e',
-            );
-          }
+          LoggerService.info(
+            'Arquivo de destino já existe; será substituído após a cópia',
+          );
         }
 
         LoggerService.info(

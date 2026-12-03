@@ -303,6 +303,9 @@ void main() {
             headers: {'content-type': 'application/json'},
           );
           final httpClient = MockClient((request) async {
+            if (request.method == 'DELETE') {
+              return http.Response('', 204);
+            }
             if (request.url.queryParameters.containsKey('q')) {
               return json({
                 'files': committed ? [metadata()] : <Object>[],
@@ -381,14 +384,19 @@ void main() {
               );
           final dio = Dio()
             ..httpClientAdapter = _Adapter(
-              (request, _) async => committed
-                  ? body(metadata())
-                  : body({
-                      'error': {
-                        '.tag': 'path',
-                        'path': {'.tag': 'not_found'},
-                      },
-                    }, 409),
+              (request, _) async {
+                if (request.path.contains('delete_v2')) {
+                  return body({});
+                }
+                return committed
+                    ? body(metadata())
+                    : body({
+                        'error': {
+                          '.tag': 'path',
+                          'path': {'.tag': 'not_found'},
+                        },
+                      }, 409);
+              },
             );
           addTearDown(() => dio.close(force: true));
           final adapter = _Adapter((request, data) async {

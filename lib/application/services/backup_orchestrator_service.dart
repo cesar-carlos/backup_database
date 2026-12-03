@@ -1,3 +1,5 @@
+import 'dart:io';
+
 import 'package:backup_database/application/services/strategies/strategies.dart';
 import 'package:backup_database/core/config/execution_ownership.dart';
 import 'package:backup_database/core/constants/backup_constants.dart';
@@ -347,6 +349,12 @@ class BackupOrchestratorService {
           !hasPayload && executedBackupType == BackupType.log;
 
       var compressionDuration = Duration.zero;
+      final isDirectoryBackup = await Directory(backupPath).exists();
+      final compressionFormat =
+          schedule.compressionFormat == CompressionFormat.none &&
+              isDirectoryBackup
+          ? CompressionFormat.zip
+          : schedule.compressionFormat;
       if (isEmptyLogBackup) {
         await _log(
           history.id,
@@ -355,17 +363,26 @@ class BackupOrchestratorService {
           'pós-script ignorados.',
           step: LogStepConstants.compressionSkipped,
         );
-      } else if (schedule.compressionFormat != CompressionFormat.none) {
-        await _log(
-          history.id,
-          LogLevel.info,
-          'Iniciando compressão',
-          step: LogStepConstants.compressionStarted,
-        );
+      } else if (compressionFormat != CompressionFormat.none) {
+        if (schedule.compressionFormat == CompressionFormat.none) {
+          await _log(
+            history.id,
+            LogLevel.info,
+            'Backup em diretório; compactando em ZIP para envio aos destinos.',
+            step: LogStepConstants.compressionStarted,
+          );
+        } else {
+          await _log(
+            history.id,
+            LogLevel.info,
+            'Iniciando compressão',
+            step: LogStepConstants.compressionStarted,
+          );
+        }
 
         final compressionResult = await _compressionOrchestrator.compressBackup(
           backupPath: backupPath,
-          format: schedule.compressionFormat,
+          format: compressionFormat,
           databaseType: schedule.databaseType,
           backupType: backupType,
           progressNotifier: _progressNotifier,

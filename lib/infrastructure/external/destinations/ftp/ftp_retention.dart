@@ -1,4 +1,5 @@
 import 'package:backup_database/core/errors/ftp_failure.dart';
+import 'package:backup_database/core/utils/backup_retention_artifacts.dart';
 import 'package:backup_database/core/utils/logger_service.dart';
 import 'package:backup_database/core/utils/retention_cutoff.dart';
 import 'package:backup_database/core/utils/sybase_backup_path_suffix.dart';
@@ -78,6 +79,56 @@ class FtpRetention {
       var deletedCount = 0;
       Object? cleanupError;
       final items = await ftp.listDirectoryContent();
+      final folderChildren = <String, List<FTPEntry>>{};
+      final chainArtifacts = <BackupRetentionArtifact>[];
+      for (final item in items) {
+        if (_isDateFolderEntry(item)) {
+          if (!await ftp.changeDirectory(item.name)) {
+            throw FtpFailure(
+              message: 'Diretório FTP de retenção inacessível: ${item.name}',
+            );
+          }
+          var restored = false;
+          try {
+            final children = await ftp.listDirectoryContent();
+            folderChildren[item.name] = children;
+            final folderDate = RetentionCutoff.parseIsoDate(item.name);
+            if (folderDate != null) {
+              for (final child in children) {
+                if (_isDotEntry(child.name) || !_isFileEntry(child)) continue;
+                chainArtifacts.add(
+                  BackupRetentionArtifact(
+                    name: child.name,
+                    date: folderDate,
+                  ),
+                );
+              }
+            }
+          } finally {
+            restored = await ftp.changeDirectory('..');
+          }
+          if (!restored) {
+            throw FtpFailure(
+              message: 'Falha ao voltar do diretório FTP: ${item.name}',
+            );
+          }
+          continue;
+        }
+        if (_isDotEntry(item.name) || !_isFileEntry(item)) continue;
+        final date = RetentionCutoff.resolveArtifactDate(
+          name: item.name,
+          modified: item.modifyTime,
+        );
+        if (date != null) {
+          chainArtifacts.add(
+            BackupRetentionArtifact(name: item.name, date: date),
+          );
+        }
+      }
+      final protectedChain = BackupRetentionArtifacts.protectedNames(
+        artifacts: chainArtifacts,
+        cutoff: cutoffDate,
+      );
 
       for (final item in items) {
         try {
@@ -86,6 +137,8 @@ class FtpRetention {
             item: item,
             cutoffDate: cutoffDate,
             protectedShortIds: config.protectedBackupIdShortPrefixes,
+            protectedChainNames: protectedChain,
+            preloadedChildren: folderChildren[item.name],
           );
         } on Object catch (e) {
           cleanupError = e;
@@ -123,6 +176,8 @@ class FtpRetention {
     required FTPEntry item,
     required DateTime cutoffDate,
     required Set<String> protectedShortIds,
+    required Set<String> protectedChainNames,
+    List<FTPEntry>? preloadedChildren,
   }) async {
     final name = item.name;
     if (_isDotEntry(name)) return 0;
@@ -133,6 +188,8 @@ class FtpRetention {
         folderName: name,
         cutoffDate: cutoffDate,
         protectedShortIds: protectedShortIds,
+        protectedChainNames: protectedChainNames,
+        preloadedChildren: preloadedChildren,
       );
     }
 
@@ -142,6 +199,7 @@ class FtpRetention {
       item: item,
       cutoffDate: cutoffDate,
       protectedShortIds: protectedShortIds,
+      protectedChainNames: protectedChainNames,
     );
   }
 
@@ -150,22 +208,44 @@ class FtpRetention {
     required FTPEntry item,
     required DateTime cutoffDate,
     required Set<String> protectedShortIds,
+    required Set<String> protectedChainNames,
   }) async {
     final fileName = item.name;
+    const sidecarSuffix = '.sha256';
+    final isSidecar = fileName.toLowerCase().endsWith(sidecarSuffix);
+    final artifactName = isSidecar
+        ? fileName.substring(0, fileName.length - sidecarSuffix.length)
+        : fileName;
     if (fileName.toLowerCase().endsWith('.part')) {
       final modified = item.modifyTime;
       if (modified == null || !modified.isBefore(cutoffDate)) return 0;
+    } else if (!BackupRetentionArtifacts.looksLikeBackupArtifact(
+      artifactName,
+    )) {
+      return 0;
     }
 
-    if (SybaseBackupPathSuffix.isPathProtected(fileName, protectedShortIds)) {
+    if (SybaseBackupPathSuffix.isPathProtected(
+      artifactName,
+      protectedShortIds,
+    )) {
       LoggerService.debug(
         'Arquivo FTP protegido (retenção Sybase): $fileName',
       );
       return 0;
     }
+    if (BackupRetentionArtifacts.isProtectedName(
+      artifactName,
+      protectedChainNames,
+    )) {
+      LoggerService.debug(
+        'Arquivo FTP protegido (cadeia de restore): $fileName',
+      );
+      return 0;
+    }
 
     final fileDate = RetentionCutoff.resolveArtifactDate(
-      name: fileName,
+      name: artifactName,
       modified: item.modifyTime,
     );
     if (fileDate == null || !fileDate.isBefore(cutoffDate)) return 0;
@@ -174,6 +254,13 @@ class FtpRetention {
       throw const FtpFailure(
         message: 'FTP recusou a exclusão na retenção.',
       );
+    }
+    if (!isSidecar) {
+      try {
+        await ftp.deleteFile('$fileName$sidecarSuffix');
+      } on Object {
+        // Sidecar is best-effort; it may not exist.
+      }
     }
     LoggerService.debug('Arquivo FTP removido: $fileName');
     return 1;
@@ -184,9 +271,24 @@ class FtpRetention {
     required String folderName,
     required DateTime cutoffDate,
     required Set<String> protectedShortIds,
+    required Set<String> protectedChainNames,
+    List<FTPEntry>? preloadedChildren,
   }) async {
     final folderDate = RetentionCutoff.parseIsoDate(folderName);
     if (folderDate == null || !folderDate.isBefore(cutoffDate)) return 0;
+
+    final preview = preloadedChildren;
+    if (preview != null &&
+        _childrenHaveProtectedFile(
+          preview,
+          protectedShortIds,
+          protectedChainNames,
+        )) {
+      LoggerService.debug(
+        'Pasta FTP protegida (retenção de cadeia): $folderName',
+      );
+      return 0;
+    }
 
     if (!await ftp.changeDirectory(folderName)) {
       throw FtpFailure(
@@ -198,13 +300,20 @@ class FtpRetention {
     var hasProtected = false;
     var restored = false;
     try {
-      final children = await ftp.listDirectoryContent();
+      final children = preview ?? await ftp.listDirectoryContent();
       for (final child in children) {
         final childName = child.name;
         if (_isDotEntry(childName)) continue;
         if (SybaseBackupPathSuffix.isPathProtected(
           childName,
           protectedShortIds,
+        )) {
+          hasProtected = true;
+          continue;
+        }
+        if (BackupRetentionArtifacts.isProtectedName(
+          childName,
+          protectedChainNames,
         )) {
           hasProtected = true;
           continue;
@@ -238,6 +347,29 @@ class FtpRetention {
       LoggerService.debug('Pasta FTP removida: $folderName');
     }
     return deletedCount;
+  }
+
+  static bool _childrenHaveProtectedFile(
+    List<FTPEntry> children,
+    Set<String> protectedShortIds,
+    Set<String> protectedChainNames,
+  ) {
+    for (final child in children) {
+      if (_isDotEntry(child.name) || !_isFileEntry(child)) continue;
+      if (SybaseBackupPathSuffix.isPathProtected(
+        child.name,
+        protectedShortIds,
+      )) {
+        return true;
+      }
+      if (BackupRetentionArtifacts.isProtectedName(
+        child.name,
+        protectedChainNames,
+      )) {
+        return true;
+      }
+    }
+    return false;
   }
 
   static bool _isDotEntry(String name) => name == '.' || name == '..';

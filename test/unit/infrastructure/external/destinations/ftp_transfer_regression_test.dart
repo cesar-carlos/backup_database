@@ -7,6 +7,7 @@ import 'dart:io';
 
 import 'package:backup_database/core/errors/failure.dart' hide FtpFailure;
 import 'package:backup_database/core/errors/failure_codes.dart';
+import 'package:backup_database/core/utils/retention_cutoff.dart';
 import 'package:backup_database/core/utils/upload_cancellation.dart';
 import 'package:backup_database/domain/entities/backup_destination.dart';
 import 'package:backup_database/infrastructure/external/destinations/ftp/ftp_integrity_verifier.dart';
@@ -278,7 +279,8 @@ void main() {
             .thenThrow(const SocketException('closed'));
         when(() => cleanup.connect()).thenAnswer((_) async => true);
         when(() => cleanup.setTransferType(any())).thenAnswer((_) async {});
-        when(() => cleanup.changeDirectory('/')).thenAnswer((_) async => true);
+        when(() => cleanup.changeDirectory(any()))
+            .thenAnswer((_) async => true);
         when(() => cleanup.deleteFile(any())).thenAnswer((_) async => true);
         final result =
             await FtpDestinationService(
@@ -409,6 +411,8 @@ void main() {
               onProgress: any(named: 'onProgress'),
             ),
           ).thenAnswer((_) async => true);
+          when(() => ftp.changeDirectory(any())).thenAnswer((_) async => true);
+          when(() => ftp.makeDirectory(any())).thenAnswer((_) async => true);
           when(() => ftp.deleteFile(any())).thenAnswer((_) async => true);
           when(() => ftp.rename(any(), any())).thenAnswer((_) async => true);
           when(() => verifier.computeSha256Streaming(any()))
@@ -477,6 +481,8 @@ void main() {
     when(() => ftp.setTransferType(any())).thenAnswer((_) async {});
     when(() => ftp.sendCustomCommand('FEAT'))
         .thenAnswer((_) async => FTPReply(211, '211 REST STREAM'));
+    when(() => ftp.changeDirectory(any())).thenAnswer((_) async => true);
+    when(() => ftp.makeDirectory(any())).thenAnswer((_) async => true);
     when(() => ftp.sizeFile(any())).thenAnswer((_) async => -1);
     when(
       () => ftp.uploadFile(
@@ -534,6 +540,8 @@ void main() {
       when(() => ftp.setTransferType(any())).thenAnswer((_) async {});
       when(() => ftp.sendCustomCommand('FEAT'))
           .thenAnswer((_) async => FTPReply(211, '211 REST STREAM'));
+      when(() => ftp.changeDirectory(any())).thenAnswer((_) async => true);
+      when(() => ftp.makeDirectory(any())).thenAnswer((_) async => true);
       when(() => ftp.sizeFile(any())).thenAnswer((_) async => -1);
       when(
         () => ftp.uploadFile(
@@ -577,6 +585,65 @@ void main() {
       expect(failure.message, contains('confirmação'));
       expect(failure.message, contains('.part'));
       verifyNever(() => ftp.rename(any(), any()));
+    },
+  );
+
+  test(
+    'upload creates a calendar date folder without flattening the layout',
+    () async {
+      final ftp = _Client();
+      final verifier = _Verifier();
+      final dateFolder = RetentionCutoff.dateFolderName();
+      when(() => verifier.computeSha256Streaming(any()))
+          .thenAnswer((_) async => null);
+      when(() => ftp.connect()).thenAnswer((_) async => true);
+      when(() => ftp.disconnect()).thenAnswer((_) async => true);
+      when(() => ftp.setTransferType(any())).thenAnswer((_) async {});
+      when(() => ftp.sendCustomCommand('FEAT'))
+          .thenAnswer((_) async => FTPReply(211, '211 REST STREAM'));
+      when(() => ftp.currentDirectory()).thenAnswer((_) async => '/');
+      when(() => ftp.changeDirectory(any())).thenAnswer((_) async => true);
+      when(() => ftp.makeDirectory(any())).thenAnswer((_) async => true);
+      when(() => ftp.sizeFile(any())).thenAnswer((_) async => -1);
+      when(
+        () => ftp.uploadFile(
+          any(),
+          sRemoteName: any(named: 'sRemoteName'),
+          onProgress: any(named: 'onProgress'),
+        ),
+      ).thenAnswer((_) async => true);
+      when(
+        () => verifier.validateFinalIntegrity(
+          ftp: ftp,
+          remoteFileName: any(named: 'remoteFileName'),
+          expectedSize: 4,
+          localSha256: null,
+          enableStrongIntegrityValidation: any(
+            named: 'enableStrongIntegrityValidation',
+          ),
+          enableReadBackValidation: any(named: 'enableReadBackValidation'),
+        ),
+      ).thenAnswer(
+        (_) async => const FtpIntegrityValidationResult(isValid: true),
+      );
+      when(() => ftp.rename(any(), any())).thenAnswer((_) async => true);
+      final result =
+          await FtpDestinationService(
+            clientFactory: (_) => ftp,
+            integrityVerifier: verifier,
+          ).upload(
+            sourceFilePath: source.path,
+            config: const FtpDestinationConfig(
+              host: 'test',
+              username: 'u',
+              password: 'p',
+              remotePath: '/backups',
+            ),
+          );
+      expect(result.isSuccess(), isTrue);
+      verify(() => ftp.changeDirectory('/backups')).called(1);
+      verify(() => ftp.changeDirectory(dateFolder)).called(1);
+      expect(result.getOrNull()!.remotePath, '/backups/$dateFolder/backup.bak');
     },
   );
 

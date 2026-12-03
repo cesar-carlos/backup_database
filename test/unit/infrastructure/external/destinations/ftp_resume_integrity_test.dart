@@ -30,11 +30,17 @@ void main() {
     registerFallbackValue(File('unused'));
     registerFallbackValue(TransferType.binary);
   });
+  void stubDirectories(_Client client) {
+    when(() => client.changeDirectory(any())).thenAnswer((_) async => true);
+    when(() => client.makeDirectory(any())).thenAnswer((_) async => true);
+  }
+
   setUp(() async {
     temp = await Directory.systemTemp.createTemp('ftp_integrity_');
     source = await File('${temp.path}/backup.bak').writeAsBytes([1, 2, 3, 4]);
     ftp = _Client();
     when(() => ftp.setTransferType(any())).thenAnswer((_) async {});
+    stubDirectories(ftp);
   });
   tearDown(() => temp.delete(recursive: true));
 
@@ -340,6 +346,7 @@ void main() {
           () =>
               client.uploadFile(any(), sRemoteName: any(named: 'sRemoteName')),
         ).thenAnswer((_) async => true);
+        stubDirectories(client);
       }
       final service = FtpDestinationService(
         clientFactory: (_) => clients[clientIndex++],
@@ -412,6 +419,7 @@ void main() {
         committed = true;
         throw const SocketException('RNTO response lost');
       });
+      stubDirectories(client);
     }
     final first = await FtpDestinationService(clientFactory: (_) => clients[0])
         .upload(

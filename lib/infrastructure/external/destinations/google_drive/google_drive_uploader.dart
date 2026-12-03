@@ -87,6 +87,26 @@ class GoogleDriveUploader {
     }
   }
 
+  Future<void> _deleteUploadedOnCancel(String? fileId) async {
+    if (fileId == null || fileId.isEmpty) return;
+    try {
+      await _withClient((api, _) async {
+        try {
+          await api.files.delete(fileId, supportsAllDrives: true);
+        } on drive.DetailedApiRequestError catch (e) {
+          if (e.status == 404) return;
+          rethrow;
+        }
+      }, null);
+    } on Object catch (e, s) {
+      LoggerService.warning(
+        'Não foi possível remover upload Google Drive após cancelamento',
+        e,
+        s,
+      );
+    }
+  }
+
   final GoogleDriveAuthClient _authClient;
   final GoogleDriveFolderOps _folderOps;
 
@@ -99,6 +119,14 @@ class GoogleDriveUploader {
     bool Function()? isCancelled,
   }) async {
     final stopwatch = Stopwatch()..start();
+    String? uploadedThisAttemptFileId;
+
+    Future<rd.Result<GoogleDriveUploadResult>> finishCancelled() async {
+      stopwatch.stop();
+      LoggerService.info('Upload Google Drive cancelado pelo usuário');
+      await _deleteUploadedOnCancel(uploadedThisAttemptFileId);
+      return UploadCancellation.cancelledResult();
+    }
 
     try {
       if (maxRetries < 1) throw ArgumentError.value(maxRetries, 'maxRetries');
@@ -184,8 +212,9 @@ class GoogleDriveUploader {
             }, isCancelled);
       Exception? lastError;
       for (var attempt = 1; attempt <= maxRetries; attempt++) {
-        UploadCancellation.throwIfCancelled(isCancelled);
         try {
+          UploadCancellation.throwIfCancelled(isCancelled);
+          uploadedThisAttemptFileId = null;
           LoggerService.debug('Tentativa $attempt de $maxRetries');
 
           final result = await _withClient((driveApi, client) async {
@@ -209,8 +238,12 @@ class GoogleDriveUploader {
                 isCancelled: () =>
                     client.isClosed || (isCancelled?.call() ?? false),
                 onProgress: onProgress,
+                onFileCommitted: (id) {
+                  uploadedThisAttemptFileId = id;
+                },
               );
             }
+            uploadedThisAttemptFileId = fileId;
             final driveFile = drive.File()
               ..id = fileId
               ..name = fileName
@@ -288,7 +321,7 @@ class GoogleDriveUploader {
                 uploadedFile.md5Checksum!.toLowerCase() !=
                     localMd5.toLowerCase()) {
               try {
-                await driveApi.files.delete(fileId);
+                await driveApi.files.delete(fileId, supportsAllDrives: true);
               } on Object catch (e) {
                 LoggerService.warning(
                   'Não foi possível remover arquivo com integridade inválida: $e',
@@ -317,12 +350,10 @@ class GoogleDriveUploader {
             ),
           );
         } on UploadCancelledException {
-          stopwatch.stop();
-          LoggerService.info('Upload Google Drive cancelado pelo usuário');
-          return UploadCancellation.cancelledResult();
+          return finishCancelled();
         } on Object catch (e) {
           if (isCancelled?.call() ?? false) {
-            return UploadCancellation.cancelledResult();
+            return finishCancelled();
           }
           if (e is GoogleDriveFailure &&
               e.code == FailureCodes.integrityValidationFailed) {
@@ -361,9 +392,7 @@ class GoogleDriveUploader {
         ),
       );
     } on UploadCancelledException {
-      stopwatch.stop();
-      LoggerService.info('Upload Google Drive cancelado pelo usuário');
-      return UploadCancellation.cancelledResult();
+      return finishCancelled();
     } on Object catch (e, stackTrace) {
       stopwatch.stop();
       LoggerService.error('Erro no upload Google Drive', e, stackTrace);

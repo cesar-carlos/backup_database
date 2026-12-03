@@ -1,5 +1,6 @@
 import 'package:backup_database/core/encryption/encryption_service.dart';
 import 'package:backup_database/core/errors/nextcloud_failure.dart';
+import 'package:backup_database/core/utils/backup_retention_artifacts.dart';
 import 'package:backup_database/core/utils/logger_service.dart';
 import 'package:backup_database/core/utils/retention_cutoff.dart';
 import 'package:backup_database/domain/entities/backup_destination.dart';
@@ -7,7 +8,6 @@ import 'package:backup_database/infrastructure/external/destinations/protected_b
 import 'package:backup_database/infrastructure/external/nextcloud/nextcloud_folder_ops.dart';
 import 'package:backup_database/infrastructure/external/nextcloud/nextcloud_http_client.dart';
 import 'package:backup_database/infrastructure/external/nextcloud/nextcloud_webdav_utils.dart';
-import 'package:dio/dio.dart';
 import 'package:result_dart/result_dart.dart' as rd;
 
 class NextcloudRetention {
@@ -71,15 +71,61 @@ class NextcloudRetention {
         ),
       );
 
+      final folderChildNames = <String, List<String>>{};
+      final chainArtifacts = <BackupRetentionArtifact>[];
+      for (final fileName in files) {
+        final fileDate = RetentionCutoff.resolveArtifactDate(name: fileName);
+        if (fileDate != null) {
+          chainArtifacts.add(
+            BackupRetentionArtifact(name: fileName, date: fileDate),
+          );
+        }
+      }
+      for (final folderName in folders) {
+        final folderDate = RetentionCutoff.parseIsoDate(folderName);
+        if (folderDate == null) continue;
+        final folderPath = NextcloudWebdavUtils.joinRemote(
+          baseFolderPath,
+          folderName,
+        );
+        final names = await _folderOps.listDirectChildNames(
+          dio: dio,
+          config: config,
+          folderPath: folderPath,
+        );
+        folderChildNames[folderName] = names;
+        for (final childName in names) {
+          chainArtifacts.add(
+            BackupRetentionArtifact(name: childName, date: folderDate),
+          );
+        }
+      }
+      final protectedChain = BackupRetentionArtifacts.protectedNames(
+        artifacts: chainArtifacts,
+        cutoff: cutoffDate,
+      );
+
       var deletedCount = 0;
       Object? cleanupError;
       for (final fileName in files) {
+        if (!BackupRetentionArtifacts.looksLikeBackupArtifact(fileName)) {
+          continue;
+        }
         if (ProtectedBackupFile.matchesName(
           fileName,
           config.protectedBackupIdShortPrefixes,
         )) {
           LoggerService.debug(
             'Arquivo Nextcloud protegido (retenção Sybase): $fileName',
+          );
+          continue;
+        }
+        if (BackupRetentionArtifacts.isProtectedName(
+          fileName,
+          protectedChain,
+        )) {
+          LoggerService.debug(
+            'Arquivo Nextcloud protegido (cadeia de restore): $fileName',
           );
           continue;
         }
@@ -119,15 +165,53 @@ class NextcloudRetention {
             folderName,
           );
 
-          final hasProtectedFile = await _folderHasProtectedFile(
-            dio: dio,
-            config: config,
-            folderPath: folderPath,
-            protectedShortIds: config.protectedBackupIdShortPrefixes,
-          );
-          if (hasProtectedFile) {
+          final childNames =
+              folderChildNames[folderName] ??
+              await _folderOps.listDirectChildNames(
+                dio: dio,
+                config: config,
+                folderPath: folderPath,
+              );
+          var keepFolder = false;
+          for (final childName in childNames) {
+            if (!BackupRetentionArtifacts.looksLikeBackupArtifact(
+              childName,
+              parentName: folderName,
+            )) {
+              keepFolder = true;
+              continue;
+            }
+            if (ProtectedBackupFile.matchesName(
+              childName,
+              config.protectedBackupIdShortPrefixes,
+            )) {
+              keepFolder = true;
+              continue;
+            }
+            if (BackupRetentionArtifacts.isProtectedName(
+              childName,
+              protectedChain,
+            )) {
+              keepFolder = true;
+              continue;
+            }
+
+            final childPath = NextcloudWebdavUtils.joinRemote(
+              folderPath,
+              childName,
+            );
+            final deleteUrl = NextcloudWebdavUtils.buildDavUrl(
+              serverUrl: config.serverUrl,
+              username: config.username,
+              path: childPath,
+            );
+            await dio.deleteUri(deleteUrl);
+            deletedCount++;
+          }
+          if (keepFolder) {
             LoggerService.debug(
-              'Pasta Nextcloud protegida (retenção Sybase): $folderName',
+              'Pasta Nextcloud mantida (conteúdo protegido ou não-backup): '
+              '$folderName',
             );
             continue;
           }
@@ -173,31 +257,6 @@ class NextcloudRetention {
           originalError: e,
         ),
       );
-    }
-  }
-
-  Future<bool> _folderHasProtectedFile({
-    required Dio dio,
-    required NextcloudDestinationConfig config,
-    required String folderPath,
-    required Set<String> protectedShortIds,
-  }) async {
-    if (protectedShortIds.isEmpty) return false;
-
-    try {
-      final names = await _folderOps.listDirectChildNames(
-        dio: dio,
-        config: config,
-        folderPath: folderPath,
-      );
-      return ProtectedBackupFile.anyMatches(names, protectedShortIds);
-    } on Object catch (e, s) {
-      LoggerService.warning(
-        'Nextcloud: erro ao listar pasta $folderPath para retenção Sybase',
-        e,
-        s,
-      );
-      rethrow;
     }
   }
 

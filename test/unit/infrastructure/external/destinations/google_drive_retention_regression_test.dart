@@ -303,13 +303,13 @@ void main() {
             'files': [
               {
                 'id': 'aged',
-                'name': 'backup.rar',
+                'name': 'legacy.bak',
                 'createdTime': '2020-01-01T00:00:00.000Z',
               },
               {
                 'id': 'fresh',
-                'name': 'backup-today.rar',
-                'createdTime': '2099-01-01T00:00:00.000Z',
+                'name': 'notes.zip',
+                'createdTime': '2020-01-01T00:00:00.000Z',
               },
             ],
           });

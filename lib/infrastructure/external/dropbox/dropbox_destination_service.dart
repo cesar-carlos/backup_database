@@ -6,6 +6,7 @@ import 'package:backup_database/core/errors/failure_codes.dart';
 import 'package:backup_database/core/utils/backup_artifact_utils.dart';
 import 'package:backup_database/core/utils/file_hash_utils.dart';
 import 'package:backup_database/core/utils/logger_service.dart';
+import 'package:backup_database/core/utils/remote_upload_staging.dart';
 import 'package:backup_database/core/utils/retention_cutoff.dart';
 import 'package:backup_database/core/utils/upload_cancellation.dart';
 import 'package:backup_database/domain/entities/backup_destination.dart';
@@ -19,6 +20,7 @@ import 'package:backup_database/infrastructure/external/dropbox/dropbox_resumabl
 import 'package:backup_database/infrastructure/external/dropbox/dropbox_retention.dart';
 import 'package:backup_database/infrastructure/external/dropbox/dropbox_simple_uploader.dart';
 import 'package:backup_database/infrastructure/external/dropbox/dropbox_upload_recovery.dart';
+import 'package:dio/dio.dart';
 import 'package:flutter/foundation.dart';
 import 'package:path/path.dart' as p;
 import 'package:result_dart/result_dart.dart' as rd;
@@ -100,14 +102,26 @@ class DropboxDestinationService implements IDropboxDestinationService {
       );
       UploadCancellation.throwIfCancelled(isCancelled);
       final filePath = '$dateFolderPath/$fileName';
+      final stagingPath = RemoteUploadStaging.nameFor(filePath);
+      var committedStagingThisAttempt = false;
+
+      Future<rd.Result<DropboxUploadResult>> finishCancelled() async {
+        stopwatch.stop();
+        LoggerService.info('Upload Dropbox cancelado pelo usuário');
+        if (committedStagingThisAttempt) {
+          await _safeDeleteCommittedFile(stagingPath);
+        }
+        return UploadCancellation.cancelledResult();
+      }
 
       final useResumableUpload =
           fileSize >= AppConstants.dropboxSimpleUploadLimit;
 
       Exception? lastError;
       for (var attempt = 1; attempt <= maxRetries; attempt++) {
-        UploadCancellation.throwIfCancelled(isCancelled);
         try {
+          UploadCancellation.throwIfCancelled(isCancelled);
+          committedStagingThisAttempt = false;
           final result = await _authClient.executeWithTokenRefresh(() async {
             final dioResult = await _authClient.getAuthenticatedDio();
             if (dioResult.isError()) {
@@ -116,15 +130,14 @@ class DropboxDestinationService implements IDropboxDestinationService {
 
             final dio = dioResult.getOrNull()!;
 
-            final completed = useResumableUpload
-                ? null
-                : await const DropboxUploadRecovery().findCompletedUpload(
-                    dio: dio,
-                    filePath: filePath,
-                    fileSize: fileSize,
-                    contentHash: localContentHash,
-                    isCancelled: isCancelled,
-                  );
+            final completed = await const DropboxUploadRecovery()
+                .findCompletedUpload(
+                  dio: dio,
+                  filePath: filePath,
+                  fileSize: fileSize,
+                  contentHash: localContentHash,
+                  isCancelled: isCancelled,
+                );
             if (completed != null) return completed;
 
             String? accountId;
@@ -139,23 +152,29 @@ class DropboxDestinationService implements IDropboxDestinationService {
               UploadCancellation.throwIfCancelled(isCancelled);
             }
 
+            void markCommitted() {
+              committedStagingThisAttempt = true;
+            }
+
             final uploadResult = useResumableUpload
                 ? await _resumableUploader.upload(
                     dio: dio,
                     sourceFile: sourceFile,
-                    filePath: filePath,
+                    filePath: stagingPath,
                     fileSize: fileSize,
                     accountId: accountId,
                     contentHash: localContentHash,
                     onProgress: onProgress,
                     isCancelled: isCancelled,
+                    onFileCommitted: markCommitted,
                   )
                 : await _simpleUploader.upload(
                     dio: dio,
                     sourceFile: sourceFile,
-                    filePath: filePath,
+                    filePath: stagingPath,
                     onProgress: onProgress,
                     isCancelled: isCancelled,
+                    onFileCommitted: markCommitted,
                   );
 
             if (uploadResult.containsKey('size')) {
@@ -164,11 +183,12 @@ class DropboxDestinationService implements IDropboxDestinationService {
                 try {
                   await dio.post(
                     '/2/files/delete_v2',
-                    data: {'path': filePath},
+                    data: {'path': stagingPath},
                   );
                 } on Object catch (e, s) {
                   LoggerService.error(
-                    'Falha ao remover arquivo corrompido do Dropbox: $filePath',
+                    'Falha ao remover arquivo corrompido do Dropbox: '
+                    '$stagingPath',
                     e,
                     s,
                   );
@@ -197,12 +217,12 @@ class DropboxDestinationService implements IDropboxDestinationService {
               try {
                 await dio.post(
                   '/2/files/delete_v2',
-                  data: {'path': filePath},
+                  data: {'path': stagingPath},
                 );
               } on Object catch (e, s) {
                 LoggerService.error(
                   'Falha ao remover arquivo Dropbox com hash divergente: '
-                  '$filePath',
+                  '$stagingPath',
                   e,
                   s,
                 );
@@ -219,6 +239,13 @@ class DropboxDestinationService implements IDropboxDestinationService {
               );
             }
 
+            final published = await _publishStagedFile(
+              dio: dio,
+              stagingPath: stagingPath,
+              filePath: filePath,
+            );
+            committedStagingThisAttempt = false;
+            if (published['id'] is String) return published;
             return uploadResult;
           });
 
@@ -233,12 +260,14 @@ class DropboxDestinationService implements IDropboxDestinationService {
             ),
           );
         } on UploadCancelledException {
-          stopwatch.stop();
-          LoggerService.info('Upload Dropbox cancelado pelo usuário');
-          return UploadCancellation.cancelledResult();
+          return finishCancelled();
         } on Object catch (e) {
           if (UploadCancellation.isCancellation(e)) {
-            return UploadCancellation.cancelledResult();
+            return finishCancelled();
+          }
+          if (e is DropboxFailure &&
+              e.code == FailureCodes.integrityValidationFailed) {
+            return rd.Failure(e);
           }
           lastError = e is Exception ? e : Exception(e.toString());
           LoggerService.warning('Dropbox: tentativa $attempt falhou: $e');
@@ -276,6 +305,70 @@ class DropboxDestinationService implements IDropboxDestinationService {
           message: DropboxErrors.describe(e),
           originalError: e,
         ),
+      );
+    }
+  }
+
+  Future<Map<String, dynamic>> _publishStagedFile({
+    required Dio dio,
+    required String stagingPath,
+    required String filePath,
+  }) async {
+    Future<Map<String, dynamic>> move() async {
+      final response = await dio.post<dynamic>(
+        '/2/files/move_v2',
+        data: {
+          'from_path': stagingPath,
+          'to_path': filePath,
+          'autorename': false,
+        },
+      );
+      final data = response.data;
+      if (data is Map && data['metadata'] is Map) {
+        return Map<String, dynamic>.from(data['metadata'] as Map);
+      }
+      if (data is Map<String, dynamic>) return data;
+      if (data is Map) return Map<String, dynamic>.from(data);
+      return <String, dynamic>{};
+    }
+
+    try {
+      return await move();
+    } on DioException catch (error) {
+      if (!_isToConflict(error)) rethrow;
+      await dio.post<dynamic>(
+        '/2/files/delete_v2',
+        data: {'path': filePath},
+      );
+      return move();
+    }
+  }
+
+  static bool _isToConflict(DioException error) {
+    if (error.response?.statusCode != 409) return false;
+    final data = error.response?.data;
+    final detail = data is Map ? data['error'] : null;
+    if (detail is! Map) return false;
+    if (detail['.tag'] != 'to') return false;
+    final to = detail['to'];
+    return to is Map && to['.tag'] == 'conflict';
+  }
+
+  Future<void> _safeDeleteCommittedFile(String filePath) async {
+    try {
+      await _authClient.executeWithTokenRefresh(() async {
+        final dioResult = await _authClient.getAuthenticatedDio();
+        if (dioResult.isError()) return;
+        final dio = dioResult.getOrNull();
+        if (dio == null) return;
+        await dio.post('/2/files/delete_v2', data: {'path': filePath});
+      });
+    } on Object catch (e, s) {
+      LoggerService.warning(
+        'Não foi possível remover upload Dropbox após cancelamento: '
+        '$filePath',
+        e,
+        s,
       );
     }
   }

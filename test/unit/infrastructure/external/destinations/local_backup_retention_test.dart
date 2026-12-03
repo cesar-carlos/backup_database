@@ -58,6 +58,8 @@ void main() {
         .writeAsStringSync('nbk');
     File(p.join(root.path, 'db_full_2026-11-28T09-00-00.fbk'))
         .writeAsStringSync('keep');
+    File(p.join(root.path, 'db_full_2026-11-28T09-00-00.nbk'))
+        .writeAsStringSync('keep-nbk');
 
     final result =
         await LocalBackupRetention(
@@ -153,6 +155,8 @@ void main() {
           .writeAsStringSync('sybase-log');
       File(p.join(root.path, 'db_full_2026-11-27T09-00-00.zip'))
           .writeAsStringSync('compressed');
+      File(p.join(root.path, 'db_full_2026-12-01T09-00-00.bak'))
+          .writeAsStringSync('current');
 
       final result =
           await LocalBackupRetention(
@@ -175,6 +179,62 @@ void main() {
       );
     },
   );
+
+  test(
+    'should keep expired Firebird full when incrementals still depend on it',
+    () async {
+      File(p.join(root.path, 'db_full_2026-11-01T09-00-00.nbk'))
+          .writeAsStringSync('old-full');
+      File(p.join(root.path, 'db_full_2026-11-20T09-00-00.nbk'))
+          .writeAsStringSync('full');
+      File(p.join(root.path, 'db_nbackup_B1_2026-12-01T09-00-00.nbk'))
+          .writeAsStringSync('inc');
+
+      final result =
+          await LocalBackupRetention(
+            clock: () => DateTime(2026, 12, 3, 11, 15),
+          ).cleanOldBackups(
+            config: LocalDestinationConfig(path: root.path, retentionDays: 5),
+          );
+
+      expect(result.getOrNull(), 1);
+      expect(
+        File(p.join(root.path, 'db_full_2026-11-01T09-00-00.nbk')).existsSync(),
+        isFalse,
+      );
+      expect(
+        File(p.join(root.path, 'db_full_2026-11-20T09-00-00.nbk')).existsSync(),
+        isTrue,
+      );
+      expect(
+        File(
+          p.join(root.path, 'db_nbackup_B1_2026-12-01T09-00-00.nbk'),
+        ).existsSync(),
+        isTrue,
+      );
+    },
+  );
+
+  test('should delete expired PostgreSQL backup directories', () async {
+    final expired = Directory(
+      p.join(root.path, 'shop_full_2026-11-20T09-00-00'),
+    )..createSync();
+    File(p.join(expired.path, 'backup_manifest')).writeAsStringSync('old');
+    final keep = Directory(p.join(root.path, 'shop_full_2026-12-01T09-00-00'))
+      ..createSync();
+    File(p.join(keep.path, 'backup_manifest')).writeAsStringSync('keep');
+
+    final result =
+        await LocalBackupRetention(
+          clock: () => DateTime(2026, 12, 3, 11, 15),
+        ).cleanOldBackups(
+          config: LocalDestinationConfig(path: root.path, retentionDays: 5),
+        );
+
+    expect(result.getOrNull(), 1);
+    expect(expired.existsSync(), isFalse);
+    expect(keep.existsSync(), isTrue);
+  });
 
   test('should skip cleanup when retentionDays is unlimited', () async {
     File(p.join(root.path, 'db_full_2020-01-01T09-00-00.bak'))

@@ -1,4 +1,5 @@
 import 'package:backup_database/core/errors/dropbox_failure.dart';
+import 'package:backup_database/core/utils/backup_retention_artifacts.dart';
 import 'package:backup_database/core/utils/logger_service.dart';
 import 'package:backup_database/core/utils/retention_cutoff.dart';
 import 'package:backup_database/domain/entities/backup_destination.dart';
@@ -47,6 +48,35 @@ class DropboxRetention {
 
       final dio = dioResult.getOrNull()!;
       final entries = await _listFolderEntries(dio, mainFolderPath);
+      final folderChildren = <String, List<Map<String, dynamic>>>{};
+      final chainArtifacts = <BackupRetentionArtifact>[];
+      for (final entry in entries) {
+        final name = entry['name'] as String?;
+        final path =
+            entry['path_display'] as String? ?? entry['path_lower'] as String?;
+        if (name == null || path == null) continue;
+        if (entry['.tag'] == 'folder' &&
+            RetentionCutoff.isDateFolderName(name)) {
+          final children = await _listFolderEntries(dio, path);
+          folderChildren[path] = children;
+          final folderDate = RetentionCutoff.parseIsoDate(name);
+          for (final child in children) {
+            _collectChainArtifact(
+              chainArtifacts,
+              child,
+              folderDate: folderDate,
+            );
+          }
+          continue;
+        }
+        if (entry['.tag'] == 'file') {
+          _collectChainArtifact(chainArtifacts, entry);
+        }
+      }
+      final protectedChain = BackupRetentionArtifacts.protectedNames(
+        artifacts: chainArtifacts,
+        cutoff: cutoffDate,
+      );
 
       var deletedCount = 0;
       Object? cleanupError;
@@ -64,6 +94,8 @@ class DropboxRetention {
             path: path,
             cutoffDate: cutoffDate,
             protectedShortIds: config.protectedBackupIdShortPrefixes,
+            protectedChainNames: protectedChain,
+            preloadedChildren: folderChildren[path],
           );
         } on Object catch (e, s) {
           cleanupError = e;
@@ -104,41 +136,81 @@ class DropboxRetention {
     required String path,
     required DateTime cutoffDate,
     required Set<String> protectedShortIds,
+    required Set<String> protectedChainNames,
+    List<Map<String, dynamic>>? preloadedChildren,
+    String? parentName,
   }) async {
     final tag = entry['.tag'] as String?;
     if (tag == 'folder') {
       final folderDate = RetentionCutoff.parseIsoDate(name);
       if (folderDate == null || !folderDate.isBefore(cutoffDate)) return 0;
 
-      final hasProtectedFile = await _folderHasProtectedFile(
-        dio,
-        path,
-        protectedShortIds,
-      );
-      if (hasProtectedFile) {
-        LoggerService.debug(
-          'Pasta Dropbox protegida (retenção Sybase): $name',
+      final children = preloadedChildren ?? await _listFolderEntries(dio, path);
+      var deletedCount = 0;
+      var keepFolder = false;
+      for (final child in children) {
+        final childName = child['name'] as String?;
+        final childPath =
+            child['path_display'] as String? ?? child['path_lower'] as String?;
+        if (childName == null || childPath == null) {
+          keepFolder = true;
+          continue;
+        }
+        final removed = await _cleanEntry(
+          dio: dio,
+          entry: child,
+          name: childName,
+          path: childPath,
+          cutoffDate: cutoffDate,
+          protectedShortIds: protectedShortIds,
+          protectedChainNames: protectedChainNames,
+          parentName: name,
         );
-        return 0;
+        if (removed == 0) keepFolder = true;
+        deletedCount += removed;
+      }
+      if (keepFolder) {
+        LoggerService.debug(
+          'Pasta Dropbox mantida (conteúdo protegido ou não-backup): $name',
+        );
+        return deletedCount;
       }
 
       await _deletePath(dio, path);
       LoggerService.debug('Pasta Dropbox removida: $name');
-      return 1;
+      return deletedCount + 1;
     }
 
     if (tag != 'file') return 0;
+    if (!BackupRetentionArtifacts.looksLikeBackupArtifact(
+      name,
+      parentName: parentName,
+    )) {
+      return 0;
+    }
     if (ProtectedBackupFile.matchesName(name, protectedShortIds)) {
       LoggerService.debug(
         'Arquivo Dropbox protegido (retenção Sybase): $name',
       );
       return 0;
     }
+    if (BackupRetentionArtifacts.isProtectedName(name, protectedChainNames)) {
+      LoggerService.debug(
+        'Arquivo Dropbox protegido (cadeia de restore): $name',
+      );
+      return 0;
+    }
 
-    final fileDate = RetentionCutoff.resolveArtifactDate(
-      name: name,
-      modified: _entryModifiedAt(entry),
-    );
+    final fileDate = parentName != null
+        ? RetentionCutoff.parseIsoDate(parentName) ??
+              RetentionCutoff.resolveArtifactDate(
+                name: name,
+                modified: _entryModifiedAt(entry),
+              )
+        : RetentionCutoff.resolveArtifactDate(
+            name: name,
+            modified: _entryModifiedAt(entry),
+          );
     if (fileDate == null || !fileDate.isBefore(cutoffDate)) return 0;
 
     await _deletePath(dio, path);
@@ -203,33 +275,22 @@ class DropboxRetention {
     return entries;
   }
 
-  Future<bool> _folderHasProtectedFile(
-    Dio dio,
-    String folderPath,
-    Set<String> protectedShortIds,
-  ) async {
-    if (protectedShortIds.isEmpty) return false;
-
-    try {
-      final entries = await _listFolderEntries(dio, folderPath);
-      for (final entry in entries) {
-        if (entry['.tag'] != 'file') continue;
-        if (ProtectedBackupFile.matchesName(
-          entry['name'] as String?,
-          protectedShortIds,
-        )) {
-          return true;
-        }
-      }
-    } on Object catch (e, s) {
-      LoggerService.warning(
-        'Erro ao listar pasta Dropbox para retenção Sybase: $folderPath',
-        e,
-        s,
-      );
-      rethrow;
-    }
-    return false;
+  void _collectChainArtifact(
+    List<BackupRetentionArtifact> artifacts,
+    Map<String, dynamic> entry, {
+    DateTime? folderDate,
+  }) {
+    if (entry['.tag'] != 'file') return;
+    final name = entry['name'] as String?;
+    if (name == null || name.isEmpty) return;
+    final date =
+        folderDate ??
+        RetentionCutoff.resolveArtifactDate(
+          name: name,
+          modified: _entryModifiedAt(entry),
+        );
+    if (date == null) return;
+    artifacts.add(BackupRetentionArtifact(name: name, date: date));
   }
 
   static DateTime? _entryModifiedAt(Map<String, dynamic> entry) {

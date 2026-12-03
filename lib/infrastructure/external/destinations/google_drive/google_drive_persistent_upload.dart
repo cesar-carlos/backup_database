@@ -2,6 +2,9 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
 
+import 'package:backup_database/core/errors/failure_codes.dart';
+import 'package:backup_database/core/errors/google_drive_failure.dart';
+import 'package:backup_database/core/utils/logger_service.dart';
 import 'package:backup_database/core/utils/upload_cancellation.dart';
 import 'package:backup_database/domain/services/upload_progress_callback.dart';
 import 'package:backup_database/infrastructure/external/destinations/google_drive/google_drive_upload_recovery.dart';
@@ -25,6 +28,7 @@ class GoogleDrivePersistentUpload {
     required String md5,
     bool Function()? isCancelled,
     UploadProgressCallback? onProgress,
+    void Function(String fileId)? onFileCommitted,
   }) => store.run(
     ['drive', accountId, parentId, name, size, md5],
     (
@@ -64,11 +68,28 @@ class GoogleDrivePersistentUpload {
       if (id.isEmpty) throw StateError('ID Google Drive inválido.');
 
       Future<drive.File> complete(drive.File result) async {
+        final committedId = result.id;
+        if (committedId != null && committedId.isNotEmpty) {
+          onFileCommitted?.call(committedId);
+        }
         UploadCancellation.throwIfCancelled(isCancelled);
         if (result.id != id ||
             int.tryParse(result.size ?? '') != size ||
             result.md5Checksum?.toLowerCase() != md5.toLowerCase()) {
-          throw StateError('Integridade Google Drive não confirmada.');
+          try {
+            await api.files.delete(id, supportsAllDrives: true);
+          } on Object catch (e, s) {
+            LoggerService.warning(
+              'Não foi possível remover upload Google Drive com integridade inválida',
+              e,
+              s,
+            );
+          }
+          await checkpoint.clear();
+          throw const GoogleDriveFailure(
+            message: 'Falha de integridade no Google Drive: tamanho ou MD5 divergente.',
+            code: FailureCodes.integrityValidationFailed,
+          );
         }
         await checkpoint.clear();
         return result;
@@ -94,7 +115,11 @@ class GoogleDrivePersistentUpload {
             'Conexão interrompida no envio Google Drive.',
           );
         }
-        UploadCancellation.throwIfCancelled(isCancelled);
+        // 200/201 means the file was committed; let `complete()` record
+        // the id before honoring cancellation so rollback can delete it.
+        if (response.statusCode != 200 && response.statusCode != 201) {
+          UploadCancellation.throwIfCancelled(isCancelled);
+        }
         return response;
       }
 

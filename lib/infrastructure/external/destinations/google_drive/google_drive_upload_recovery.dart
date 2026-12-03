@@ -19,6 +19,8 @@ Future<drive.File?> findCompletedGoogleDriveUpload(
         "and trashed = false and mimeType != 'application/vnd.google-apps.folder'",
     fields: 'id,name,size,md5Checksum',
   );
+  var sawIncomplete = false;
+  var sawComplete = false;
   for (final file in files) {
     if (file.id == null ||
         file.id!.isEmpty ||
@@ -26,17 +28,21 @@ Future<drive.File?> findCompletedGoogleDriveUpload(
         int.tryParse(file.size!) == null ||
         file.md5Checksum == null ||
         !RegExp(r'^[a-fA-F0-9]{32}$').hasMatch(file.md5Checksum!)) {
-      throw const GoogleDriveFailure(
-        message:
-            'Não foi possível validar o arquivo existente no Google Drive.',
-        code: FailureCodes.integrityValidationInconclusive,
-      );
+      sawIncomplete = true;
+      continue;
     }
+    sawComplete = true;
     if (file.name == fileName &&
         int.parse(file.size!) == fileSize &&
         file.md5Checksum!.toLowerCase() == md5.toLowerCase()) {
       return file;
     }
+  }
+  if (sawIncomplete && !sawComplete) {
+    throw const GoogleDriveFailure(
+      message: 'Não foi possível validar o arquivo existente no Google Drive.',
+      code: FailureCodes.integrityValidationInconclusive,
+    );
   }
   return null;
 }

@@ -18,6 +18,7 @@ class DropboxSimpleUploader {
     required String filePath,
     UploadProgressCallback? onProgress,
     bool Function()? isCancelled,
+    void Function()? onFileCommitted,
   }) async {
     UploadCancellation.throwIfCancelled(isCancelled);
     final options = BaseOptions(
@@ -53,6 +54,7 @@ class DropboxSimpleUploader {
           },
         ),
       );
+      onFileCommitted?.call();
       if (cancellation.token.isCancelled) {
         throw const UploadCancelledException();
       }

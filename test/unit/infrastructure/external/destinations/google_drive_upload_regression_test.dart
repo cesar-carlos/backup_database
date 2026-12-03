@@ -282,12 +282,14 @@ void main() {
     'missing',
     'corrupt',
     'cancel',
+    'large-cancel',
     'large',
     'rate',
     'forbidden',
     'metadata-recovery',
     'restarted',
     'recovery-missing',
+    'recovery-mixed',
     'recovery-different',
   ]) {
     test(
@@ -296,7 +298,9 @@ void main() {
         final temp = await Directory.systemTemp.createTemp('drive_upload_');
         addTearDown(() => temp.delete(recursive: true));
         final bytes = List<int>.filled(
-          scenario == 'large' ? 6 * 1024 * 1024 : 32,
+          scenario == 'large' || scenario == 'large-cancel'
+              ? 6 * 1024 * 1024
+              : 32,
           7,
         );
         final file = await File('${temp.path}/backup.bak').writeAsBytes(bytes);
@@ -337,6 +341,12 @@ void main() {
               if (scenario.startsWith('recovery-') || scenario == 'restarted') {
                 return _json({
                   'files': [
+                    if (scenario == 'recovery-mixed')
+                      {
+                        'id': 'incomplete-id',
+                        'name': 'backup.bak',
+                        'size': '${bytes.length}',
+                      },
                     {
                       'id': 'previous-id',
                       'name': 'backup.bak',
@@ -378,6 +388,7 @@ void main() {
             if (end + 1 < bytes.length) {
               return http.Response('', 308, headers: {'range': 'bytes=0-$end'});
             }
+            if (scenario == 'large-cancel') cancelled = true;
             return _json(metadata());
           }
           posts++;
@@ -395,7 +406,7 @@ void main() {
           if (scenario == 'metadata-recovery') {
             return _json({'id': 'stable-id'});
           }
-          if (scenario == 'large') {
+          if (scenario == 'large' || scenario == 'large-cancel') {
             expect(request.url.queryParameters['uploadType'], 'resumable');
             return http.Response(
               '',
@@ -441,10 +452,14 @@ void main() {
         );
         expect(
           generated,
-          scenario == 'restarted' || scenario == 'recovery-missing' ? 0 : 1,
+          scenario == 'restarted' ||
+                  scenario == 'recovery-missing' ||
+                  scenario == 'recovery-mixed'
+              ? 0
+              : 1,
         );
         expect(clients.every((client) => client.closed), isTrue);
-        if (scenario == 'restarted') {
+        if (scenario == 'restarted' || scenario == 'recovery-mixed') {
           expect(result.getOrThrow().fileId, 'previous-id');
           expect(posts, 0);
           expect(deleted, 0);
@@ -455,9 +470,11 @@ void main() {
         } else if (scenario == 'forbidden') {
           expect(result.isError(), isTrue);
           expect(posts, 1);
-        } else if (scenario == 'cancel') {
+        } else if (scenario == 'cancel' || scenario == 'large-cancel') {
           expect(result.exceptionOrNull(), UploadCancellation.cancelledFailure);
-          expect(posts, 1);
+          if (scenario == 'cancel') expect(posts, 1);
+          if (scenario == 'large-cancel') expect(chunks, 6);
+          expect(deleted, 1);
         } else if (scenario == 'corrupt' || scenario == 'missing') {
           expect(result.isError(), isTrue);
           final failure = result.exceptionOrNull()! as GoogleDriveFailure;

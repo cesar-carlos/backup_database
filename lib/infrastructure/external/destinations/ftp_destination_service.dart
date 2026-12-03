@@ -8,6 +8,7 @@ import 'package:backup_database/core/errors/ftp_failure.dart';
 import 'package:backup_database/core/utils/backup_artifact_utils.dart';
 import 'package:backup_database/core/utils/byte_format.dart';
 import 'package:backup_database/core/utils/logger_service.dart';
+import 'package:backup_database/core/utils/retention_cutoff.dart';
 import 'package:backup_database/core/utils/upload_cancellation.dart';
 import 'package:backup_database/domain/entities/backup_destination.dart';
 import 'package:backup_database/domain/services/i_ftp_service.dart';
@@ -68,6 +69,7 @@ class FtpDestinationService implements IFtpService {
 
     final fileSize = await sourceFile.length();
     final fileName = customFileName ?? p.basename(sourceFilePath);
+    final dateFolder = RetentionCutoff.dateFolderName();
     final remotePartName = buildRemotePartName(
       finalFileName: fileName,
       runId: runId,
@@ -129,6 +131,7 @@ class FtpDestinationService implements IFtpService {
           );
         }
       }
+      await _uploader.ensureSubdirectory(ftp, dateFolder);
 
       final alreadyUploaded = await _uploader.isRemoteFileAlreadyComplete(
         ftp: ftp,
@@ -148,9 +151,10 @@ class FtpDestinationService implements IFtpService {
         ftp = null;
         stopwatch.stop();
 
-        final remotePath = p.posix.join(
-          config.remotePath == '/' ? '' : config.remotePath,
-          fileName,
+        final remotePath = _publishedRemotePath(
+          config: config,
+          dateFolder: dateFolder,
+          fileName: fileName,
         );
         LoggerService.info(
           '$ctx Upload FTP concluído por idempotência: '
@@ -238,9 +242,10 @@ class FtpDestinationService implements IFtpService {
 
       stopwatch.stop();
 
-      final remotePath = p.posix.join(
-        config.remotePath == '/' ? '' : config.remotePath,
-        fileName,
+      final remotePath = _publishedRemotePath(
+        config: config,
+        dateFolder: dateFolder,
+        fileName: fileName,
       );
       final hashInfo = sha256Hash != null
           ? ' (SHA-256: $sha256Hash, hash ${hashStopwatch.elapsedMilliseconds}ms)'
@@ -270,9 +275,10 @@ class FtpDestinationService implements IFtpService {
         stopwatch.stop();
         return rd.Success(
           FtpUploadResult(
-            remotePath: p.posix.join(
-              config.remotePath == '/' ? '' : config.remotePath,
-              fileName,
+            remotePath: _publishedRemotePath(
+              config: config,
+              dateFolder: dateFolder,
+              fileName: fileName,
             ),
             fileSize: fileSize,
             duration: stopwatch.elapsed,
@@ -287,7 +293,11 @@ class FtpDestinationService implements IFtpService {
       ftpConnected = false;
       if (e is UploadCancelledException || (isCancelled?.call() ?? false)) {
         if (!config.keepPartOnCancel) {
-          await _deleteCancelledPart(config, remotePartName);
+          await _deleteCancelledPart(
+            config,
+            remotePartName,
+            dateFolder: dateFolder,
+          );
         }
         LoggerService.info(
           storCompleted
@@ -359,8 +369,9 @@ class FtpDestinationService implements IFtpService {
 
   Future<void> _deleteCancelledPart(
     FtpDestinationConfig config,
-    String name,
-  ) async {
+    String name, {
+    required String dateFolder,
+  }) async {
     // Never issue DELE on the interrupted control channel: its replies may
     // still belong to STOR/RETR. Cleanup needs a separate session.
     final cleanup = _createClient(config);
@@ -371,6 +382,9 @@ class FtpDestinationService implements IFtpService {
         if (config.remotePath.isNotEmpty &&
             config.remotePath != '/' &&
             !await cleanup.changeDirectory(config.remotePath)) {
+          return;
+        }
+        if (!await cleanup.changeDirectory(dateFolder)) {
           return;
         }
         if (!await cleanup.deleteFile(name)) {
@@ -384,6 +398,18 @@ class FtpDestinationService implements IFtpService {
     } finally {
       cleanup.abort();
     }
+  }
+
+  static String _publishedRemotePath({
+    required FtpDestinationConfig config,
+    required String dateFolder,
+    required String fileName,
+  }) {
+    return p.posix.join(
+      config.remotePath == '/' ? '' : config.remotePath,
+      dateFolder,
+      fileName,
+    );
   }
 
   static String _buildLogContext({String? runId, String? destinationId}) {

@@ -36,6 +36,7 @@ class DropboxResumableUploader {
     String? contentHash,
     UploadProgressCallback? onProgress,
     bool Function()? isCancelled,
+    void Function()? onFileCommitted,
   }) async {
     if (accountId != null && contentHash != null) {
       return DropboxPersistentUpload(
@@ -50,6 +51,7 @@ class DropboxResumableUploader {
         hash: contentHash,
         isCancelled: isCancelled,
         onProgress: onProgress,
+        onFileCommitted: onFileCommitted,
       );
     }
     UploadCancellation.throwIfCancelled(isCancelled);
@@ -231,6 +233,7 @@ class DropboxResumableUploader {
           message: 'Upload resumable Dropbox encerrou sem resposta de finish.',
         );
       }
+      onFileCommitted?.call();
       if (cancellation.token.isCancelled) {
         throw const UploadCancelledException();
       }

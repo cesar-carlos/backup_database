@@ -9,6 +9,7 @@ import 'package:backup_database/core/utils/backup_artifact_utils.dart';
 import 'package:backup_database/core/utils/file_hash_utils.dart';
 import 'package:backup_database/core/utils/file_stream_utils.dart';
 import 'package:backup_database/core/utils/logger_service.dart';
+import 'package:backup_database/core/utils/remote_upload_staging.dart';
 import 'package:backup_database/core/utils/retention_cutoff.dart';
 import 'package:backup_database/core/utils/upload_cancellation.dart';
 import 'package:backup_database/domain/entities/backup_destination.dart';
@@ -76,12 +77,18 @@ class NextcloudUploader {
         dateFolderPath,
         fileName,
       );
-      final resolvedUploadUrl = NextcloudWebdavUtils.buildDavUrl(
+      final stagingFilePath = RemoteUploadStaging.nameFor(remoteFilePath);
+      final resolvedFinalUrl = NextcloudWebdavUtils.buildDavUrl(
         serverUrl: config.serverUrl,
         username: config.username,
         path: remoteFilePath,
       );
-      uploadUrl = resolvedUploadUrl;
+      final resolvedStagingUrl = NextcloudWebdavUtils.buildDavUrl(
+        serverUrl: config.serverUrl,
+        username: config.username,
+        path: stagingFilePath,
+      );
+      uploadUrl = resolvedStagingUrl;
 
       Exception? lastError;
       for (var attempt = 1; attempt <= maxRetries; attempt++) {
@@ -117,7 +124,7 @@ class NextcloudUploader {
               );
 
           final response = await dio.putUri(
-            resolvedUploadUrl,
+            resolvedStagingUrl,
             data: uploadStream,
             onSendProgress: onProgress != null
                 ? (sent, total) {
@@ -139,7 +146,7 @@ class NextcloudUploader {
               response.statusCode! < 300) {
             final integrityResult = await _integrity.validateUploadedFile(
               dio: dio,
-              uploadUrl: resolvedUploadUrl,
+              uploadUrl: resolvedStagingUrl,
               fileSize: fileSize,
               localSha256: localSha256,
               enableStrongIntegrityValidation:
@@ -152,12 +159,18 @@ class NextcloudUploader {
                   failure.code == FailureCodes.integrityValidationFailed) {
                 await _safeDeleteRemote(
                   dio,
-                  resolvedUploadUrl,
+                  resolvedStagingUrl,
                   'Erro ao deletar arquivo inválido no Nextcloud',
                 );
               }
               throw failure;
             }
+
+            await _publishStagedUpload(
+              dio: dio,
+              stagingUrl: resolvedStagingUrl,
+              finalUrl: resolvedFinalUrl,
+            );
 
             stopwatch.stop();
             return rd.Success(
@@ -179,7 +192,7 @@ class NextcloudUploader {
           LoggerService.info('Upload Nextcloud cancelado pelo usuário');
           await _safeDeleteRemote(
             dio,
-            resolvedUploadUrl,
+            resolvedStagingUrl,
             'Erro ao remover upload Nextcloud incompleto após cancelamento',
           );
           return UploadCancellation.cancelledResult();
@@ -193,7 +206,7 @@ class NextcloudUploader {
             LoggerService.info('Upload Nextcloud cancelado pelo usuário');
             await _safeDeleteRemote(
               dio,
-              resolvedUploadUrl,
+              resolvedStagingUrl,
               'Erro ao remover upload Nextcloud incompleto após cancelamento',
             );
             return UploadCancellation.cancelledResult();
@@ -240,6 +253,31 @@ class NextcloudUploader {
       );
     } finally {
       activeDio?.close(force: true);
+    }
+  }
+
+  static Future<void> _publishStagedUpload({
+    required Dio dio,
+    required Uri stagingUrl,
+    required Uri finalUrl,
+  }) async {
+    final response = await dio.requestUri(
+      stagingUrl,
+      options: Options(
+        method: 'MOVE',
+        headers: {
+          'Destination': finalUrl.toString(),
+          'Overwrite': 'T',
+        },
+      ),
+    );
+    final status = response.statusCode;
+    if (status == null || status < 200 || status >= 300) {
+      throw DioException(
+        requestOptions: response.requestOptions,
+        response: response,
+        type: DioExceptionType.badResponse,
+      );
     }
   }
 
