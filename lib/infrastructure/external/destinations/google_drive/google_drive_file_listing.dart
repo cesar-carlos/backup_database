@@ -1,6 +1,8 @@
 import 'package:backup_database/core/errors/google_drive_failure.dart';
 import 'package:googleapis/drive/v3.dart' as drive;
 
+const driveListPageSize = 1000;
+
 Future<List<drive.File>> listAllGoogleDriveFiles(
   drive.DriveApi api, {
   required String query,
@@ -15,7 +17,10 @@ Future<List<drive.File>> listAllGoogleDriveFiles(
       q: query,
       spaces: 'drive',
       orderBy: orderBy,
+      pageSize: driveListPageSize,
       pageToken: pageToken,
+      supportsAllDrives: true,
+      includeItemsFromAllDrives: true,
       $fields: 'nextPageToken,incompleteSearch,files($fields)',
     );
     if (page.incompleteSearch ?? false) {

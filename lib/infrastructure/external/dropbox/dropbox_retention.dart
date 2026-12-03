@@ -1,20 +1,32 @@
 import 'package:backup_database/core/errors/dropbox_failure.dart';
 import 'package:backup_database/core/utils/logger_service.dart';
+import 'package:backup_database/core/utils/retention_cutoff.dart';
 import 'package:backup_database/domain/entities/backup_destination.dart';
 import 'package:backup_database/infrastructure/external/destinations/protected_backup_file.dart';
 import 'package:backup_database/infrastructure/external/dropbox/dropbox_auth_client.dart';
 import 'package:dio/dio.dart';
-import 'package:intl/intl.dart';
 import 'package:result_dart/result_dart.dart' as rd;
 
 class DropboxRetention {
-  DropboxRetention(this._authClient);
+  DropboxRetention(
+    this._authClient, {
+    DateTime Function()? clock,
+  }) : _clock = clock ?? DateTime.now;
+
   final DropboxAuthClient _authClient;
+  final DateTime Function() _clock;
 
   Future<rd.Result<int>> cleanOldBackups({
     required DropboxDestinationConfig config,
   }) async {
     try {
+      if (RetentionCutoff.isUnlimited(config.retentionDays)) {
+        LoggerService.info(
+          'Retenção Dropbox ilimitada; nenhum arquivo será removido',
+        );
+        return const rd.Success(0);
+      }
+
       final dioResult = await _authClient.getAuthenticatedDio();
       if (dioResult.isError()) {
         return rd.Failure(dioResult.exceptionOrNull()!);
@@ -24,61 +36,55 @@ class DropboxRetention {
           ? '/${config.folderName}'
           : '${config.folderPath}/${config.folderName}';
 
-      final cutoffDate = DateTime.now().subtract(
-        Duration(days: config.retentionDays),
+      final cutoffDate = RetentionCutoff.calendarDay(
+        config.retentionDays,
+        now: _clock(),
+      );
+      LoggerService.info(
+        'Retenção Dropbox: ${config.retentionDays} dia(s), '
+        'excluindo anteriores a ${RetentionCutoff.formatIsoDate(cutoffDate)}',
       );
 
       final dio = dioResult.getOrNull()!;
-
-      final folders = await _authClient.executeWithTokenRefresh(() async {
-        final response = await dio.post(
-          '/2/files/list_folder',
-          data: {'path': mainFolderPath},
-        );
-
-        final data = response.data as Map<String, dynamic>;
-        return data['entries'] as List<dynamic>? ?? [];
-      });
+      final entries = await _listFolderEntries(dio, mainFolderPath);
 
       var deletedCount = 0;
-      for (final folder in folders) {
-        final folderData = folder as Map<String, dynamic>;
-        final folderName = folderData['name'] as String?;
-        final folderPath =
-            folderData['path_display'] as String? ??
-            folderData['path_lower'] as String?;
-
-        if (folderName == null || folderPath == null) continue;
+      Object? cleanupError;
+      for (final entry in entries) {
+        final name = entry['name'] as String?;
+        final path =
+            entry['path_display'] as String? ?? entry['path_lower'] as String?;
+        if (name == null || path == null) continue;
 
         try {
-          final folderDate = DateFormat('yyyy-MM-dd').parse(folderName);
-          if (folderDate.isBefore(cutoffDate)) {
-            final hasProtectedFile = await _folderHasProtectedFile(
-              dio,
-              folderPath,
-              config.protectedBackupIdShortPrefixes,
-            );
-            if (hasProtectedFile) {
-              LoggerService.debug(
-                'Pasta Dropbox protegida (retenção Sybase): $folderName',
-              );
-              continue;
-            }
-
-            await _authClient.executeWithTokenRefresh(() async {
-              await dio.post('/2/files/delete_v2', data: {'path': folderPath});
-            });
-            deletedCount++;
-          }
+          deletedCount += await _cleanEntry(
+            dio: dio,
+            entry: entry,
+            name: name,
+            path: path,
+            cutoffDate: cutoffDate,
+            protectedShortIds: config.protectedBackupIdShortPrefixes,
+          );
         } on Object catch (e, s) {
+          cleanupError = e;
           LoggerService.error(
-            'Falha ao remover pasta antiga do Dropbox: $folderPath',
+            'Falha na retenção Dropbox de $path',
             e,
             s,
           );
         }
       }
 
+      if (cleanupError != null) {
+        return rd.Failure(
+          DropboxFailure(
+            message:
+                'Retenção Dropbox incompleta: $deletedCount item(ns) '
+                'removido(s); houve falhas ao verificar ou excluir outros.',
+            originalError: cleanupError,
+          ),
+        );
+      }
       return rd.Success(deletedCount);
     } on Object catch (e, stackTrace) {
       LoggerService.error('Erro ao limpar backups Dropbox', e, stackTrace);
@@ -91,6 +97,112 @@ class DropboxRetention {
     }
   }
 
+  Future<int> _cleanEntry({
+    required Dio dio,
+    required Map<String, dynamic> entry,
+    required String name,
+    required String path,
+    required DateTime cutoffDate,
+    required Set<String> protectedShortIds,
+  }) async {
+    final tag = entry['.tag'] as String?;
+    if (tag == 'folder') {
+      final folderDate = RetentionCutoff.parseIsoDate(name);
+      if (folderDate == null || !folderDate.isBefore(cutoffDate)) return 0;
+
+      final hasProtectedFile = await _folderHasProtectedFile(
+        dio,
+        path,
+        protectedShortIds,
+      );
+      if (hasProtectedFile) {
+        LoggerService.debug(
+          'Pasta Dropbox protegida (retenção Sybase): $name',
+        );
+        return 0;
+      }
+
+      await _deletePath(dio, path);
+      LoggerService.debug('Pasta Dropbox removida: $name');
+      return 1;
+    }
+
+    if (tag != 'file') return 0;
+    if (ProtectedBackupFile.matchesName(name, protectedShortIds)) {
+      LoggerService.debug(
+        'Arquivo Dropbox protegido (retenção Sybase): $name',
+      );
+      return 0;
+    }
+
+    final fileDate = RetentionCutoff.resolveArtifactDate(
+      name: name,
+      modified: _entryModifiedAt(entry),
+    );
+    if (fileDate == null || !fileDate.isBefore(cutoffDate)) return 0;
+
+    await _deletePath(dio, path);
+    LoggerService.debug('Arquivo Dropbox removido: $name');
+    return 1;
+  }
+
+  Future<void> _deletePath(Dio dio, String path) {
+    return _authClient.executeWithTokenRefresh(() async {
+      await dio.post<dynamic>('/2/files/delete_v2', data: {'path': path});
+    });
+  }
+
+  Future<List<Map<String, dynamic>>> _listFolderEntries(
+    Dio dio,
+    String path,
+  ) async {
+    final entries = <Map<String, dynamic>>[];
+    final seenCursors = <String>{};
+    var hasMore = true;
+    String? cursor;
+
+    while (hasMore) {
+      final data = await _authClient.executeWithTokenRefresh(() async {
+        final response = cursor == null
+            ? await dio.post<dynamic>(
+                '/2/files/list_folder',
+                data: {
+                  'path': path,
+                  'recursive': false,
+                  'limit': 2000,
+                },
+              )
+            : await dio.post<dynamic>(
+                '/2/files/list_folder/continue',
+                data: {'cursor': cursor},
+              );
+        return response.data as Map<String, dynamic>;
+      });
+
+      final page = data['entries'] as List<dynamic>? ?? [];
+      for (final entry in page) {
+        if (entry is Map<String, dynamic>) entries.add(entry);
+      }
+
+      hasMore = data['has_more'] as bool? ?? false;
+      cursor = data['cursor'] as String?;
+      if (hasMore) {
+        if (cursor == null || cursor.isEmpty) {
+          throw const DropboxFailure(
+            message: 'Dropbox list_folder sem cursor de continuação.',
+          );
+        }
+        if (!seenCursors.add(cursor)) {
+          throw const DropboxFailure(
+            message: 'Dropbox repetiu o cursor de paginação.',
+          );
+        }
+      }
+    }
+
+    return entries;
+  }
+
   Future<bool> _folderHasProtectedFile(
     Dio dio,
     String folderPath,
@@ -99,33 +211,32 @@ class DropboxRetention {
     if (protectedShortIds.isEmpty) return false;
 
     try {
-      final entries = await _authClient.executeWithTokenRefresh(() async {
-        final response = await dio.post(
-          '/2/files/list_folder',
-          data: {'path': folderPath},
-        );
-        final data = response.data as Map<String, dynamic>?;
-        return data?['entries'] as List<dynamic>? ?? [];
-      });
-
+      final entries = await _listFolderEntries(dio, folderPath);
       for (final entry in entries) {
-        final entryData = entry as Map<String, dynamic>;
-        final tag = entryData['.tag'] as String?;
-        if (tag != 'file') continue;
-
+        if (entry['.tag'] != 'file') continue;
         if (ProtectedBackupFile.matchesName(
-          entryData['name'] as String?,
+          entry['name'] as String?,
           protectedShortIds,
         )) {
           return true;
         }
       }
     } on Object catch (e, s) {
-      LoggerService.debug(
-        'Erro ao listar pasta Dropbox: $folderPath — $e',
+      LoggerService.warning(
+        'Erro ao listar pasta Dropbox para retenção Sybase: $folderPath',
+        e,
         s,
       );
+      rethrow;
     }
     return false;
+  }
+
+  static DateTime? _entryModifiedAt(Map<String, dynamic> entry) {
+    final raw =
+        entry['client_modified'] as String? ??
+        entry['server_modified'] as String?;
+    if (raw == null || raw.isEmpty) return null;
+    return DateTime.tryParse(raw);
   }
 }

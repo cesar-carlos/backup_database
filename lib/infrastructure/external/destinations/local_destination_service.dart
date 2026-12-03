@@ -1,28 +1,28 @@
 import 'dart:io';
 
 import 'package:backup_database/core/errors/failure.dart';
-import 'package:backup_database/core/errors/failure_codes.dart';
 import 'package:backup_database/core/utils/backup_artifact_utils.dart';
 import 'package:backup_database/core/utils/directory_permission_check.dart';
-import 'package:backup_database/core/utils/file_hash_utils.dart';
 import 'package:backup_database/core/utils/logger_service.dart';
+import 'package:backup_database/core/utils/retention_cutoff.dart';
 import 'package:backup_database/domain/entities/backup_destination.dart';
 import 'package:backup_database/domain/services/i_local_destination_service.dart';
 import 'package:backup_database/domain/services/upload_progress_callback.dart';
 import 'package:backup_database/infrastructure/external/destinations/local/local_atomic_copier.dart';
 import 'package:backup_database/infrastructure/external/destinations/local/local_backup_retention.dart';
+import 'package:backup_database/infrastructure/external/destinations/local/local_copy_integrity.dart';
 import 'package:backup_database/infrastructure/external/destinations/local/local_destination_errors.dart';
 import 'package:backup_database/infrastructure/external/destinations/local/local_destination_path_lock.dart';
 import 'package:backup_database/infrastructure/external/destinations/local/local_source_validator.dart';
-import 'package:intl/intl.dart';
 import 'package:path/path.dart' as p;
 import 'package:result_dart/result_dart.dart' as rd;
 
 class LocalDestinationService implements ILocalDestinationService {
   final LocalDestinationPathLock _pathLock = LocalDestinationPathLock();
   final LocalAtomicCopier _atomicCopier = const LocalAtomicCopier();
+  final LocalCopyIntegrity _copyIntegrity = const LocalCopyIntegrity();
   final LocalSourceValidator _sourceValidator = const LocalSourceValidator();
-  final LocalBackupRetention _retention = const LocalBackupRetention();
+  final LocalBackupRetention _retention = LocalBackupRetention();
 
   @override
   Future<rd.Result<LocalUploadResult>> upload({
@@ -81,7 +81,7 @@ class LocalDestinationService implements ILocalDestinationService {
 
       var destinationDir = config.path;
       if (config.createSubfoldersByDate) {
-        final dateFolder = DateFormat('yyyy-MM-dd').format(DateTime.now());
+        final dateFolder = RetentionCutoff.dateFolderName();
         destinationDir = p.join(config.path, dateFolder);
       }
 
@@ -191,53 +191,16 @@ class LocalDestinationService implements ILocalDestinationService {
           );
         }
 
+        final integrityFailure = await _copyIntegrity.rejectCorruptCopy(
+          sourceFile: sourceFile,
+          destinationFile: destinationFile,
+          enableHashValidation: config.enableHashValidation,
+        );
+        if (integrityFailure != null) {
+          return rd.Failure(integrityFailure);
+        }
+
         final copiedSize = await destinationFile.length();
-        final sourceSize = await sourceFile.length();
-        LoggerService.info('Tamanho do arquivo de origem: $sourceSize bytes');
-        LoggerService.info('Tamanho do arquivo de destino: $copiedSize bytes');
-
-        if (copiedSize != sourceSize) {
-          return rd.Failure(
-            FileSystemFailure(
-              message:
-                  'Falha de integridade no destino local: tamanho divergente '
-                  'após cópia (origem: $sourceSize bytes, '
-                  'destino: $copiedSize bytes).',
-              code: FailureCodes.integrityValidationFailed,
-              originalError: Exception(
-                'Local copy size mismatch: source=$sourceSize '
-                'destination=$copiedSize',
-              ),
-            ),
-          );
-        }
-
-        // Validação SHA-256 é opcional para grandes backups: ler o
-        // arquivo source uma terceira vez (após copy) custa ~ tamanho
-        // do banco em I/O extra. Para a maioria dos cenários (mesmo
-        // volume, sem rede), a checagem de tamanho acima já pega cópias
-        // parciais. Backups críticos podem manter habilitado.
-        if (config.enableHashValidation) {
-          final sourceSha256 = await FileHashUtils.computeSha256(sourceFile);
-          final destinationSha256 = await FileHashUtils.computeSha256(
-            destinationFile,
-          );
-          if (destinationSha256.toLowerCase() != sourceSha256.toLowerCase()) {
-            return rd.Failure(
-              FileSystemFailure(
-                message:
-                    'Falha de integridade no destino local: hash SHA-256 do '
-                    'arquivo copiado difere do arquivo de origem.',
-                code: FailureCodes.integrityValidationFailed,
-                originalError: Exception(
-                  'Local copy SHA-256 mismatch: source=$sourceSha256 '
-                  'destination=$destinationSha256',
-                ),
-              ),
-            );
-          }
-        }
-
         LoggerService.info(
           'Arquivo copiado com sucesso: $destinationPath ($copiedSize bytes)',
         );

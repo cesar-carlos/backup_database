@@ -85,4 +85,59 @@ void main() {
       );
     });
   }
+
+  test(
+    'should delete incomplete remote file when upload is cancelled',
+    () async {
+      final dir = await Directory.systemTemp.createTemp('nextcloud-cancel-');
+      addTearDown(() => dir.delete(recursive: true));
+      final file = await File('${dir.path}/backup').writeAsBytes([1, 2, 3]);
+      EncryptionService.initializeWithDeviceKey('test-nextcloud-cancel');
+      addTearDown(EncryptionService.resetToLegacy);
+      final config = NextcloudDestinationConfig(
+        serverUrl: 'https://example.test',
+        username: 'user',
+        appPassword: EncryptionService.encrypt('password'),
+      );
+      final dio = Dio();
+      var deletes = 0;
+      dio.interceptors.add(
+        InterceptorsWrapper(
+          onRequest: (options, handler) {
+            if (options.method == 'DELETE') deletes++;
+            handler.resolve(Response(requestOptions: options, statusCode: 201));
+          },
+        ),
+      );
+      final http = _Http();
+      when(() => http.create(config: config, password: 'password'))
+          .thenReturn(dio);
+      final folders = _Folders();
+      when(
+        () => folders.ensureFolderExists(
+          dio: dio,
+          config: config,
+          path: any(named: 'path'),
+        ),
+      ).thenAnswer((_) async {});
+      var cancelChecks = 0;
+      final result =
+          await NextcloudUploader(
+            http,
+            folders,
+            _Integrity(),
+          ).upload(
+            sourceFilePath: file.path,
+            config: config,
+            maxRetries: 1,
+            isCancelled: () => ++cancelChecks >= 3,
+          );
+      expect(result.isError(), isTrue);
+      expect(deletes, 1);
+      await expectLater(
+        dio.get('https://example.test'),
+        throwsA(isA<DioException>()),
+      );
+    },
+  );
 }

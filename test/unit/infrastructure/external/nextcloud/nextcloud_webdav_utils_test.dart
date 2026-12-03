@@ -59,6 +59,45 @@ void main() {
         expect(folders, ['2025-12-01']);
       },
     );
+
+    test('parseFileNamesFromPropfind returns only files', () {
+      const xmlStr = '''
+<?xml version="1.0"?>
+<d:multistatus xmlns:d="DAV:">
+  <d:response>
+    <d:href>/remote.php/dav/files/john/Backups/</d:href>
+    <d:propstat>
+      <d:prop>
+        <d:resourcetype><d:collection/></d:resourcetype>
+      </d:prop>
+    </d:propstat>
+  </d:response>
+  <d:response>
+    <d:href>/remote.php/dav/files/john/Backups/2026-11-27/</d:href>
+    <d:propstat>
+      <d:prop>
+        <d:resourcetype><d:collection/></d:resourcetype>
+      </d:prop>
+    </d:propstat>
+  </d:response>
+  <d:response>
+    <d:href>/remote.php/dav/files/john/Backups/db_full_2026-11-20T01-00-00.bak</d:href>
+    <d:propstat>
+      <d:prop>
+        <d:resourcetype/>
+      </d:prop>
+    </d:propstat>
+  </d:response>
+</d:multistatus>
+''';
+
+      final files = NextcloudWebdavUtils.parseFileNamesFromPropfind(
+        xmlStr: xmlStr,
+        requestedPath: '/remote.php/dav/files/john/Backups/',
+      );
+
+      expect(files, ['db_full_2026-11-20T01-00-00.bak']);
+    });
   });
 
   group('NextcloudDestinationConfig', () {

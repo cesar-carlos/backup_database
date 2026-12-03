@@ -224,12 +224,7 @@ class DestinationOrchestratorImpl implements IDestinationOrchestrator {
     String? backupId,
     UploadProgressCallback? onProgress,
   ) async {
-    final config = LocalDestinationConfig(
-      path: configJson['path'] as String,
-      createSubfoldersByDate:
-          configJson['createSubfoldersByDate'] as bool? ?? true,
-      retentionDays: configJson['retentionDays'] as int? ?? 30,
-    );
+    final config = LocalDestinationConfig.fromJson(configJson);
 
     if (config.path.isEmpty) {
       final errorMessage =

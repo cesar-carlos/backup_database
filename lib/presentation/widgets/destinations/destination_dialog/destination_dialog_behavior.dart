@@ -1,4 +1,5 @@
 import 'package:backup_database/core/theme/theme.dart';
+import 'package:backup_database/core/utils/retention_cutoff.dart';
 import 'package:backup_database/domain/entities/backup_destination.dart';
 import 'package:backup_database/presentation/widgets/common/common.dart';
 import 'package:backup_database/presentation/widgets/destinations/destination_dialog/destination_dialog_labels.dart';
@@ -101,9 +102,7 @@ class _RetentionInfo extends StatelessWidget {
               valueListenable: retentionDaysController,
               builder: (BuildContext context, TextEditingValue value, _) {
                 final days = int.tryParse(value.text) ?? 7;
-                final cutoffDate = DateTime.now().subtract(
-                  Duration(days: days),
-                );
+                final cutoffDate = RetentionCutoff.calendarDay(days);
                 final formatted = _formatDate(cutoffDate);
                 return Column(
                   crossAxisAlignment: CrossAxisAlignment.start,

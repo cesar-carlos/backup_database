@@ -9,6 +9,7 @@ import 'package:backup_database/core/utils/backup_artifact_utils.dart';
 import 'package:backup_database/core/utils/file_hash_utils.dart';
 import 'package:backup_database/core/utils/file_stream_utils.dart';
 import 'package:backup_database/core/utils/logger_service.dart';
+import 'package:backup_database/core/utils/retention_cutoff.dart';
 import 'package:backup_database/core/utils/upload_cancellation.dart';
 import 'package:backup_database/domain/entities/backup_destination.dart';
 import 'package:backup_database/domain/services/i_nextcloud_destination_service.dart';
@@ -19,7 +20,6 @@ import 'package:backup_database/infrastructure/external/nextcloud/nextcloud_http
 import 'package:backup_database/infrastructure/external/nextcloud/nextcloud_integrity_verifier.dart';
 import 'package:backup_database/infrastructure/external/nextcloud/nextcloud_webdav_utils.dart';
 import 'package:dio/dio.dart';
-import 'package:intl/intl.dart';
 import 'package:path/path.dart' as p;
 import 'package:result_dart/result_dart.dart' as rd;
 
@@ -40,6 +40,7 @@ class NextcloudUploader {
   }) async {
     final stopwatch = Stopwatch()..start();
     Dio? activeDio;
+    Uri? uploadUrl;
 
     try {
       LoggerService.info('Enviando para Nextcloud: ${config.serverUrl}');
@@ -61,7 +62,7 @@ class NextcloudUploader {
         folderName: config.folderName,
       );
 
-      final dateFolderName = DateFormat('yyyy-MM-dd').format(DateTime.now());
+      final dateFolderName = RetentionCutoff.dateFolderName();
       final dateFolderPath = NextcloudWebdavUtils.joinRemote(
         baseFolderPath,
         dateFolderName,
@@ -75,6 +76,12 @@ class NextcloudUploader {
         dateFolderPath,
         fileName,
       );
+      final resolvedUploadUrl = NextcloudWebdavUtils.buildDavUrl(
+        serverUrl: config.serverUrl,
+        username: config.username,
+        path: remoteFilePath,
+      );
+      uploadUrl = resolvedUploadUrl;
 
       Exception? lastError;
       for (var attempt = 1; attempt <= maxRetries; attempt++) {
@@ -91,12 +98,6 @@ class NextcloudUploader {
             path: dateFolderPath,
           );
           UploadCancellation.throwIfCancelled(isCancelled);
-
-          final uploadUrl = NextcloudWebdavUtils.buildDavUrl(
-            serverUrl: config.serverUrl,
-            username: config.username,
-            path: remoteFilePath,
-          );
 
           final uploadStream =
               chunkedFileStream(
@@ -116,7 +117,7 @@ class NextcloudUploader {
               );
 
           final response = await dio.putUri(
-            uploadUrl,
+            resolvedUploadUrl,
             data: uploadStream,
             onSendProgress: onProgress != null
                 ? (sent, total) {
@@ -138,7 +139,7 @@ class NextcloudUploader {
               response.statusCode! < 300) {
             final integrityResult = await _integrity.validateUploadedFile(
               dio: dio,
-              uploadUrl: uploadUrl,
+              uploadUrl: resolvedUploadUrl,
               fileSize: fileSize,
               localSha256: localSha256,
               enableStrongIntegrityValidation:
@@ -149,15 +150,11 @@ class NextcloudUploader {
               final failure = integrityResult.exceptionOrNull()!;
               if (failure is NextcloudFailure &&
                   failure.code == FailureCodes.integrityValidationFailed) {
-                try {
-                  await dio.deleteUri(uploadUrl);
-                } on Object catch (deleteError, s) {
-                  LoggerService.warning(
-                    'Erro ao deletar arquivo inválido no Nextcloud',
-                    deleteError,
-                    s,
-                  );
-                }
+                await _safeDeleteRemote(
+                  dio,
+                  resolvedUploadUrl,
+                  'Erro ao deletar arquivo inválido no Nextcloud',
+                );
               }
               throw failure;
             }
@@ -180,6 +177,11 @@ class NextcloudUploader {
         } on UploadCancelledException {
           stopwatch.stop();
           LoggerService.info('Upload Nextcloud cancelado pelo usuário');
+          await _safeDeleteRemote(
+            dio,
+            resolvedUploadUrl,
+            'Erro ao remover upload Nextcloud incompleto após cancelamento',
+          );
           return UploadCancellation.cancelledResult();
         } on Object catch (e) {
           // `addError(UploadCancelledException())` num stream
@@ -189,6 +191,11 @@ class NextcloudUploader {
           if (UploadCancellation.isCancellation(e)) {
             stopwatch.stop();
             LoggerService.info('Upload Nextcloud cancelado pelo usuário');
+            await _safeDeleteRemote(
+              dio,
+              resolvedUploadUrl,
+              'Erro ao remover upload Nextcloud incompleto após cancelamento',
+            );
             return UploadCancellation.cancelledResult();
           }
           lastError = e is Exception ? e : Exception(e.toString());
@@ -214,6 +221,11 @@ class NextcloudUploader {
     } on UploadCancelledException {
       stopwatch.stop();
       LoggerService.info('Upload Nextcloud cancelado pelo usuário');
+      await _safeDeleteRemote(
+        activeDio,
+        uploadUrl,
+        'Erro ao remover upload Nextcloud incompleto após cancelamento',
+      );
       return UploadCancellation.cancelledResult();
     } on Object catch (e) {
       stopwatch.stop();
@@ -228,6 +240,19 @@ class NextcloudUploader {
       );
     } finally {
       activeDio?.close(force: true);
+    }
+  }
+
+  static Future<void> _safeDeleteRemote(
+    Dio? dio,
+    Uri? uploadUrl,
+    String warningMessage,
+  ) async {
+    if (dio == null || uploadUrl == null) return;
+    try {
+      await dio.deleteUri(uploadUrl);
+    } on Object catch (e, s) {
+      LoggerService.warning(warningMessage, e, s);
     }
   }
 }

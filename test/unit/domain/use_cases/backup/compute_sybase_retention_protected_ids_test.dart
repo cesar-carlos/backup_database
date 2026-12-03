@@ -172,6 +172,38 @@ void main() {
       expect(result, isNot(contains('l1')));
     });
 
+    test('uses calendar cutoff so cutoff-day chains stay protected', () {
+      final now = DateTime(2026, 12, 3, 11, 15);
+      final older = full(id: 'f-old', startedAt: DateTime(2026, 11, 27));
+      final cutoffDay = full(
+        id: 'f-keep',
+        startedAt: DateTime(2026, 11, 28),
+      );
+      final recent = full(id: 'f-new', startedAt: DateTime(2026, 12, 2));
+      final result = useCase(
+        histories: [older, cutoffDay, recent],
+        retentionDays: 5,
+        now: now,
+      );
+      expect(result, containsAll(['f-keep', 'f-new']));
+      expect(result, isNot(contains('f-old')));
+    });
+
+    test('protects every successful chain when retention is unlimited', () {
+      final oldFull = full(id: 'f-old', startedAt: DateTime(2020));
+      final oldLog = log(
+        id: 'l-old',
+        startedAt: DateTime(2020, 1, 2),
+        baseFullId: 'f-old',
+      );
+      final recent = full(id: 'f-new', startedAt: DateTime(2026, 12, 2));
+      final result = useCase(
+        histories: [oldFull, oldLog, recent],
+        retentionDays: 0,
+      );
+      expect(result, containsAll(['f-old', 'l-old', 'f-new']));
+    });
+
     test('ignores failed backups', () {
       final now = DateTime.now();
       final full1 = full(

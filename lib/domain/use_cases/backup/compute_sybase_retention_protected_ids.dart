@@ -1,3 +1,4 @@
+import 'package:backup_database/core/utils/retention_cutoff.dart';
 import 'package:backup_database/domain/entities/backup_history.dart'
     show BackupHistory, BackupStatus;
 
@@ -18,35 +19,40 @@ class ComputeSybaseRetentionProtectedIds {
   Set<String> call({
     required List<BackupHistory> histories,
     required int retentionDays,
+    DateTime? now,
   }) {
     if (histories.isEmpty) return const {};
 
-    final cutoff = DateTime.now().subtract(Duration(days: retentionDays));
     final successful =
         histories.where((h) => h.status == BackupStatus.success).toList()
           ..sort((a, b) => a.startedAt.compareTo(b.startedAt));
+    if (successful.isEmpty) return const {};
 
     final fulls = successful
         .where((h) => h.backupType == 'full' || h.backupType == 'full_single')
         .toList();
     final logs = successful.where((h) => h.backupType == 'log').toList();
 
+    Set<String> chainIdsFor(BackupHistory full) {
+      final logsForFull = logs
+          .where((l) => _baseFullId(l) == full.id)
+          .map((l) => l.id);
+      return {full.id, ...logsForFull};
+    }
+
+    if (RetentionCutoff.isUnlimited(retentionDays)) {
+      return {for (final full in fulls) ...chainIdsFor(full)};
+    }
+
+    final cutoff = RetentionCutoff.calendarDay(retentionDays, now: now);
     final protected = <String>{};
 
     for (final full in fulls) {
       final fullFinishedAt = full.finishedAt ?? full.startedAt;
-      final logsForFull = logs
-          .where((l) => _baseFullId(l) == full.id)
-          .map((l) => l.id)
-          .toSet();
-
-      final chainIds = {full.id, ...logsForFull};
-
-      final isWithinRetention = fullFinishedAt.isAfter(cutoff);
+      final isWithinRetention = !fullFinishedAt.isBefore(cutoff);
       final isLastFull = full == fulls.last;
-
       if (isWithinRetention || isLastFull) {
-        protected.addAll(chainIds);
+        protected.addAll(chainIdsFor(full));
       }
     }
 

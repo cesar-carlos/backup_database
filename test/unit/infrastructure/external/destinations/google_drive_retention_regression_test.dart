@@ -43,6 +43,28 @@ http.Response _json(Object value, [int status = 200]) => http.Response(
   headers: {'content-type': 'application/json'},
 );
 
+const _folderMime = 'application/vnd.google-apps.folder';
+
+GoogleDriveRetention _retentionOf(
+  _Client client, {
+  DateTime Function()? clock,
+}) {
+  final auth = _Auth(client);
+  return GoogleDriveRetention(
+    auth,
+    GoogleDriveFolderOps(auth),
+    clock: clock,
+  );
+}
+
+const _config = GoogleDriveDestinationConfig(
+  folderId: 'root',
+  folderName: 'Backups',
+  accessToken: '',
+  refreshToken: '',
+  protectedBackupIdShortPrefixes: {'12345678'},
+);
+
 void main() {
   for (final scenario in [
     'protected',
@@ -65,12 +87,20 @@ void main() {
                   }, 403)
                 : http.Response('', 204);
           }
+          if (request.method == 'PATCH') {
+            return scenario == 'delete-error'
+                ? _json({
+                    'error': {'code': 403, 'message': 'denied'},
+                  }, 403)
+                : _json({'id': request.url.pathSegments.last, 'trashed': true});
+          }
           final query = request.url.queryParameters['q']!;
           final token = request.url.queryParameters['pageToken'];
           expect(
             request.url.queryParameters['fields'],
             contains('nextPageToken'),
           );
+          expect(request.url.queryParameters['supportsAllDrives'], 'true');
           if (query.contains('name =')) {
             return _json({
               'files': [
@@ -89,9 +119,14 @@ void main() {
                   'name': scenario == 'invalid-date'
                       ? '2000-01-01-copy'
                       : '2000-01-01',
+                  'mimeType': _folderMime,
                 },
                 if (scenario == 'invalid-date')
-                  {'id': 'invalid', 'name': '2000-02-31'},
+                  {
+                    'id': 'invalid',
+                    'name': '2000-02-31',
+                    'mimeType': _folderMime,
+                  },
               ],
             });
           }
@@ -118,20 +153,8 @@ void main() {
         }),
       );
       addTearDown(client.close);
-      final auth = _Auth(client);
-      final result =
-          await GoogleDriveRetention(
-            auth,
-            GoogleDriveFolderOps(auth),
-          ).cleanOldBackups(
-            config: const GoogleDriveDestinationConfig(
-              folderId: 'root',
-              folderName: 'Backups',
-              accessToken: '',
-              refreshToken: '',
-              protectedBackupIdShortPrefixes: {'12345678'},
-            ),
-          );
+      final result = await _retentionOf(client)
+          .cleanOldBackups(config: _config);
       final fails = [
         'incomplete',
         'page-error',
@@ -168,4 +191,244 @@ void main() {
         .listBackups(folderId: 'main');
     expect(result.getOrThrow().single.id, 'backup');
   });
+
+  test(
+    'should delete files inside an expired folder before the folder',
+    () async {
+      final deleted = <String>[];
+      final client = _Client(
+        MockClient((request) async {
+          if (request.method == 'DELETE') {
+            deleted.add(request.url.pathSegments.last);
+            if (request.url.pathSegments.last == 'old') {
+              return _json({
+                'error': {'code': 403, 'message': 'folder not empty'},
+              }, 403);
+            }
+            return http.Response('', 204);
+          }
+          if (request.method == 'PATCH') {
+            return _json({
+              'id': request.url.pathSegments.last,
+              'trashed': true,
+            });
+          }
+          final query = request.url.queryParameters['q']!;
+          if (query.contains('name =')) {
+            return _json({
+              'files': [
+                {'id': 'main'},
+              ],
+            });
+          }
+          if (query.contains("'main' in parents")) {
+            return _json({
+              'files': [
+                {
+                  'id': 'old',
+                  'name': '2000-01-01',
+                  'mimeType': _folderMime,
+                },
+              ],
+            });
+          }
+          return _json({
+            'files': [
+              {'id': 'file-old', 'name': 'db_2000-01-01.bak'},
+            ],
+          });
+        }),
+      );
+      addTearDown(client.close);
+      final result = await _retentionOf(client).cleanOldBackups(
+        config: _config.copyWith(protectedBackupIdShortPrefixes: const {}),
+      );
+      expect(result.isSuccess(), isTrue);
+      expect(deleted, ['file-old', 'old']);
+      expect(result.getOrNull(), 2);
+    },
+  );
+
+  test('should delete loose files in the backup folder by name date', () async {
+    final deleted = <String>[];
+    final client = _Client(
+      MockClient((request) async {
+        if (request.method == 'DELETE') {
+          deleted.add(request.url.pathSegments.last);
+          return http.Response('', 204);
+        }
+        final query = request.url.queryParameters['q']!;
+        if (query.contains('name =')) {
+          return _json({
+            'files': [
+              {'id': 'main'},
+            ],
+          });
+        }
+        return _json({
+          'files': [
+            {'id': 'loose', 'name': 'Data7_full_2020-01-15.rar'},
+            {'id': 'recent', 'name': 'Data7_full_2099-01-15.rar'},
+          ],
+        });
+      }),
+    );
+    addTearDown(client.close);
+    final result = await _retentionOf(client).cleanOldBackups(
+      config: _config.copyWith(protectedBackupIdShortPrefixes: const {}),
+    );
+    expect(result.getOrNull(), 1);
+    expect(deleted, ['loose']);
+  });
+
+  test(
+    'should delete loose files by createdTime when name has no date',
+    () async {
+      final deleted = <String>[];
+      final client = _Client(
+        MockClient((request) async {
+          if (request.method == 'DELETE') {
+            deleted.add(request.url.pathSegments.last);
+            return http.Response('', 204);
+          }
+          final query = request.url.queryParameters['q']!;
+          if (query.contains('name =')) {
+            return _json({
+              'files': [
+                {'id': 'main'},
+              ],
+            });
+          }
+          return _json({
+            'files': [
+              {
+                'id': 'aged',
+                'name': 'backup.rar',
+                'createdTime': '2020-01-01T00:00:00.000Z',
+              },
+              {
+                'id': 'fresh',
+                'name': 'backup-today.rar',
+                'createdTime': '2099-01-01T00:00:00.000Z',
+              },
+            ],
+          });
+        }),
+      );
+      addTearDown(client.close);
+      final result = await _retentionOf(client).cleanOldBackups(
+        config: _config.copyWith(protectedBackupIdShortPrefixes: const {}),
+      );
+      expect(result.getOrNull(), 1);
+      expect(deleted, ['aged']);
+    },
+  );
+
+  test('should keep folders still inside the retention window', () async {
+    final deleted = <String>[];
+    final client = _Client(
+      MockClient((request) async {
+        if (request.method == 'DELETE') {
+          deleted.add(request.url.pathSegments.last);
+          return http.Response('', 204);
+        }
+        final query = request.url.queryParameters['q']!;
+        if (query.contains('name =')) {
+          return _json({
+            'files': [
+              {'id': 'main'},
+            ],
+          });
+        }
+        if (query.contains("'main' in parents")) {
+          return _json({
+            'files': [
+              {
+                'id': 'keep-recent',
+                'name': '2026-12-01',
+                'mimeType': _folderMime,
+              },
+              {
+                'id': 'keep-cutoff',
+                'name': '2026-11-30',
+                'mimeType': _folderMime,
+              },
+              {
+                'id': 'expired',
+                'name': '2026-11-29',
+                'mimeType': _folderMime,
+              },
+            ],
+          });
+        }
+        return _json({'files': <Object>[]});
+      }),
+    );
+    addTearDown(client.close);
+    final result =
+        await _retentionOf(
+          client,
+          clock: () => DateTime(2026, 12, 3, 11, 2),
+        ).cleanOldBackups(
+          config: _config.copyWith(
+            retentionDays: 3,
+            protectedBackupIdShortPrefixes: const {},
+          ),
+        );
+    expect(result.getOrNull(), 1);
+    expect(deleted, ['expired']);
+  });
+
+  test(
+    'should apply the destination retentionDays, not a hardcoded window',
+    () async {
+      final deleted = <String>[];
+      final client = _Client(
+        MockClient((request) async {
+          if (request.method == 'DELETE') {
+            deleted.add(request.url.pathSegments.last);
+            return http.Response('', 204);
+          }
+          final query = request.url.queryParameters['q']!;
+          if (query.contains('name =')) {
+            return _json({
+              'files': [
+                {'id': 'main'},
+              ],
+            });
+          }
+          if (query.contains("'main' in parents")) {
+            return _json({
+              'files': [
+                {
+                  'id': 'keep-5-days',
+                  'name': '2026-11-28',
+                  'mimeType': _folderMime,
+                },
+                {
+                  'id': 'expired-5-days',
+                  'name': '2026-11-27',
+                  'mimeType': _folderMime,
+                },
+              ],
+            });
+          }
+          return _json({'files': <Object>[]});
+        }),
+      );
+      addTearDown(client.close);
+      final result =
+          await _retentionOf(
+            client,
+            clock: () => DateTime(2026, 12, 3, 11, 13),
+          ).cleanOldBackups(
+            config: _config.copyWith(
+              retentionDays: 5,
+              protectedBackupIdShortPrefixes: const {},
+            ),
+          );
+      expect(result.getOrNull(), 1);
+      expect(deleted, ['expired-5-days']);
+    },
+  );
 }

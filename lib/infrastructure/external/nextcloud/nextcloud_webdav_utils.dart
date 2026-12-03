@@ -1,5 +1,15 @@
 import 'package:xml/xml.dart' as xml;
 
+class NextcloudPropfindChild {
+  const NextcloudPropfindChild({
+    required this.name,
+    required this.isCollection,
+  });
+
+  final String name;
+  final bool isCollection;
+}
+
 class NextcloudWebdavUtils {
   static Uri buildDavUrl({
     required String serverUrl,
@@ -53,7 +63,7 @@ class NextcloudWebdavUtils {
     return '/$encoded';
   }
 
-  static List<String> parseCollectionNamesFromPropfind({
+  static List<NextcloudPropfindChild> parseChildrenFromPropfind({
     required String xmlStr,
     required String requestedPath,
   }) {
@@ -66,7 +76,7 @@ class NextcloudWebdavUtils {
       namespaceUri: 'DAV:',
     );
 
-    final folderNames = <String>[];
+    final children = <NextcloudPropfindChild>[];
     for (final res in responses) {
       final href = res
           .findElements('href', namespaceUri: 'DAV:')
@@ -74,50 +84,49 @@ class NextcloudWebdavUtils {
           ?.innerText;
       if (href == null || href.isEmpty) continue;
 
-      final isCollection = res
-          .findAllElements('collection', namespaceUri: 'DAV:')
-          .isNotEmpty;
-      if (!isCollection) continue;
-
       final name = extractLastSegment(href);
       if (name.isEmpty) continue;
       if (requestedName.isNotEmpty && name == requestedName) continue;
 
-      folderNames.add(name);
+      final isCollection = res
+          .findAllElements('collection', namespaceUri: 'DAV:')
+          .isNotEmpty;
+      children.add(
+        NextcloudPropfindChild(name: name, isCollection: isCollection),
+      );
     }
 
-    return folderNames;
+    return children;
+  }
+
+  static List<String> parseCollectionNamesFromPropfind({
+    required String xmlStr,
+    required String requestedPath,
+  }) {
+    return parseChildrenFromPropfind(
+      xmlStr: xmlStr,
+      requestedPath: requestedPath,
+    ).where((child) => child.isCollection).map((child) => child.name).toList();
   }
 
   static List<String> parseDirectChildNamesFromPropfind({
     required String xmlStr,
     required String requestedPath,
   }) {
-    if (xmlStr.trim().isEmpty) return const [];
+    return parseChildrenFromPropfind(
+      xmlStr: xmlStr,
+      requestedPath: requestedPath,
+    ).map((child) => child.name).toList();
+  }
 
-    final requestedName = extractLastSegment(requestedPath);
-    final document = xml.XmlDocument.parse(xmlStr);
-    final responses = document.findAllElements(
-      'response',
-      namespaceUri: 'DAV:',
-    );
-
-    final names = <String>[];
-    for (final res in responses) {
-      final href = res
-          .findElements('href', namespaceUri: 'DAV:')
-          .firstOrNull
-          ?.innerText;
-      if (href == null || href.isEmpty) continue;
-
-      final name = extractLastSegment(href);
-      if (name.isEmpty) continue;
-      if (requestedName.isNotEmpty && name == requestedName) continue;
-
-      names.add(name);
-    }
-
-    return names;
+  static List<String> parseFileNamesFromPropfind({
+    required String xmlStr,
+    required String requestedPath,
+  }) {
+    return parseChildrenFromPropfind(
+      xmlStr: xmlStr,
+      requestedPath: requestedPath,
+    ).where((child) => !child.isCollection).map((child) => child.name).toList();
   }
 
   static String extractLastSegment(String hrefOrPath) {

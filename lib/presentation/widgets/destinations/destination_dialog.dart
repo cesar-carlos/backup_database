@@ -136,8 +136,6 @@ class _DestinationDialogState extends State<DestinationDialog> {
           _localPathController.text = (config['path'] as String?) ?? '';
           _createSubfoldersByDate =
               (config['createSubfoldersByDate'] as bool?) ?? true;
-          _retentionDaysController.text =
-              ((config['retentionDays'] as int?) ?? 7).toString();
         case DestinationType.ftp:
           _ftpHostController.text = (config['host'] as String?) ?? '';
           _ftpPortController.text = ((config['port'] as int?) ?? 21).toString();
@@ -175,20 +173,14 @@ class _DestinationDialogState extends State<DestinationDialog> {
           _uploadTimeoutMinutesController.text = uploadTimeout != null
               ? uploadTimeout.toString()
               : '';
-          _retentionDaysController.text =
-              ((config['retentionDays'] as int?) ?? 7).toString();
         case DestinationType.googleDrive:
           _googleFolderNameController.text =
               (config['folderName'] as String?) ?? 'Backups';
-          _retentionDaysController.text =
-              ((config['retentionDays'] as int?) ?? 7).toString();
         case DestinationType.dropbox:
           _dropboxFolderPathController.text =
               (config['folderPath'] as String?) ?? '';
           _dropboxFolderNameController.text =
               (config['folderName'] as String?) ?? 'Backups';
-          _retentionDaysController.text =
-              ((config['retentionDays'] as int?) ?? 7).toString();
         case DestinationType.nextcloud:
           _nextcloudServerUrlController.text =
               (config['serverUrl'] as String?) ?? '';
@@ -208,9 +200,11 @@ class _DestinationDialogState extends State<DestinationDialog> {
               (config['folderName'] as String?) ?? 'Backups';
           _nextcloudAllowInvalidCertificates =
               (config['allowInvalidCertificates'] as bool?) ?? false;
-          _retentionDaysController.text =
-              ((config['retentionDays'] as int?) ?? 7).toString();
       }
+
+      _retentionDaysController.text = retentionDaysFromJson(
+        config['retentionDays'],
+      ).toString();
     }
   }
 

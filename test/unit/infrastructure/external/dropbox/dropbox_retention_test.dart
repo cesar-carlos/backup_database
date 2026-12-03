@@ -1,0 +1,233 @@
+import 'package:backup_database/domain/entities/backup_destination.dart';
+import 'package:backup_database/infrastructure/external/dropbox/dropbox_auth_client.dart';
+import 'package:backup_database/infrastructure/external/dropbox/dropbox_auth_service.dart';
+import 'package:backup_database/infrastructure/external/dropbox/dropbox_retention.dart';
+import 'package:dio/dio.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:mocktail/mocktail.dart';
+import 'package:result_dart/result_dart.dart' as rd;
+
+class _Auth extends Mock implements DropboxAuthService {}
+
+class _Client extends DropboxAuthClient {
+  _Client(this.dio) : super(_Auth());
+  final Dio dio;
+  @override
+  Future<rd.Result<Dio>> getAuthenticatedDio() async => rd.Success(dio);
+  @override
+  Future<T> executeWithTokenRefresh<T>(Future<T> Function() action) => action();
+}
+
+Map<String, dynamic> _folder(String name) => {
+  '.tag': 'folder',
+  'name': name,
+  'path_display': '/Backups/$name',
+};
+
+Map<String, dynamic> _file(String name, {String? clientModified}) => {
+  '.tag': 'file',
+  'name': name,
+  'path_display': '/Backups/$name',
+  'client_modified': ?clientModified,
+};
+
+void main() {
+  late List<String> deleted;
+  late List<String> listPaths;
+  late int listCalls;
+  late Dio dio;
+
+  setUp(() {
+    deleted = <String>[];
+    listPaths = <String>[];
+    listCalls = 0;
+    dio = Dio();
+    dio.interceptors.add(
+      InterceptorsWrapper(
+        onRequest: (request, handler) {
+          if (request.path.endsWith('/delete_v2')) {
+            final path = (request.data as Map)['path'] as String;
+            deleted.add(path);
+            handler.resolve(
+              Response<dynamic>(
+                requestOptions: request,
+                data: const <String, dynamic>{},
+              ),
+            );
+            return;
+          }
+          if (request.path.endsWith('/list_folder/continue')) {
+            listCalls++;
+            handler.resolve(
+              Response<dynamic>(
+                requestOptions: request,
+                data: {
+                  'entries': [_folder('2026-11-27')],
+                  'has_more': false,
+                  'cursor': 'cursor-2',
+                },
+              ),
+            );
+            return;
+          }
+          if (request.path.endsWith('/list_folder')) {
+            listCalls++;
+            final path = (request.data as Map)['path'] as String;
+            listPaths.add(path);
+            handler.resolve(
+              Response<dynamic>(
+                requestOptions: request,
+                data: {
+                  'entries': [
+                    _folder('2026-11-28'),
+                    _file('db_full_2026-11-27T01-00-00.bak'),
+                    _folder('README'),
+                  ],
+                  'has_more': true,
+                  'cursor': 'cursor-1',
+                },
+              ),
+            );
+            return;
+          }
+          handler.reject(
+            DioException(
+              requestOptions: request,
+              error: 'unexpected ${request.path}',
+            ),
+          );
+        },
+      ),
+    );
+  });
+
+  tearDown(() => dio.close(force: true));
+
+  test(
+    'should paginate, keep cutoff day, and delete loose expired files',
+    () async {
+      final result =
+          await DropboxRetention(
+            _Client(dio),
+            clock: () => DateTime(2026, 12, 3, 11, 15),
+          ).cleanOldBackups(
+            config: const DropboxDestinationConfig(
+              folderPath: '',
+              retentionDays: 5,
+            ),
+          );
+
+      expect(result.getOrNull(), 2);
+      expect(deleted, [
+        '/Backups/db_full_2026-11-27T01-00-00.bak',
+        '/Backups/2026-11-27',
+      ]);
+      expect(listCalls, 2);
+      expect(listPaths, ['/Backups']);
+    },
+  );
+
+  test('should keep expired folder when Sybase listing fails', () async {
+    final failedDio = Dio();
+    addTearDown(() => failedDio.close(force: true));
+    final deletedPaths = <String>[];
+    failedDio.interceptors.add(
+      InterceptorsWrapper(
+        onRequest: (request, handler) {
+          if (request.path.endsWith('/delete_v2')) {
+            deletedPaths.add((request.data as Map)['path'] as String);
+            handler.resolve(
+              Response<dynamic>(
+                requestOptions: request,
+                data: const <String, dynamic>{},
+              ),
+            );
+            return;
+          }
+          final path = (request.data as Map)['path'] as String;
+          if (path == '/Backups') {
+            handler.resolve(
+              Response<dynamic>(
+                requestOptions: request,
+                data: {
+                  'entries': [_folder('2026-11-27')],
+                  'has_more': false,
+                },
+              ),
+            );
+            return;
+          }
+          handler.reject(
+            DioException(
+              requestOptions: request,
+              error: 'list failed',
+            ),
+          );
+        },
+      ),
+    );
+
+    final result =
+        await DropboxRetention(
+          _Client(failedDio),
+          clock: () => DateTime(2026, 12, 3, 11, 15),
+        ).cleanOldBackups(
+          config: const DropboxDestinationConfig(
+            folderPath: '',
+            retentionDays: 5,
+            protectedBackupIdShortPrefixes: {'12345678'},
+          ),
+        );
+
+    expect(result.isError(), isTrue);
+    expect(deletedPaths, isEmpty);
+  });
+
+  test('should delete nameless-date files using client_modified', () async {
+    dio.interceptors.clear();
+    dio.interceptors.add(
+      InterceptorsWrapper(
+        onRequest: (request, handler) {
+          if (request.path.endsWith('/delete_v2')) {
+            deleted.add((request.data as Map)['path'] as String);
+            handler.resolve(
+              Response<dynamic>(
+                requestOptions: request,
+                data: const <String, dynamic>{},
+              ),
+            );
+            return;
+          }
+          handler.resolve(
+            Response<dynamic>(
+              requestOptions: request,
+              data: {
+                'entries': [
+                  _file(
+                    'legacy.bak',
+                    clientModified: '2026-11-20T10:00:00Z',
+                  ),
+                ],
+                'has_more': false,
+              },
+            ),
+          );
+        },
+      ),
+    );
+
+    final result =
+        await DropboxRetention(
+          _Client(dio),
+          clock: () => DateTime(2026, 12, 3, 11, 15),
+        ).cleanOldBackups(
+          config: const DropboxDestinationConfig(
+            folderPath: '',
+            retentionDays: 5,
+          ),
+        );
+
+    expect(result.getOrNull(), 1);
+    expect(deleted, ['/Backups/legacy.bak']);
+  });
+}

@@ -10,6 +10,7 @@ import 'package:backup_database/core/utils/byte_format.dart';
 import 'package:backup_database/core/utils/file_hash_utils.dart';
 import 'package:backup_database/core/utils/file_stream_utils.dart';
 import 'package:backup_database/core/utils/logger_service.dart';
+import 'package:backup_database/core/utils/retention_cutoff.dart';
 import 'package:backup_database/core/utils/upload_cancellation.dart';
 import 'package:backup_database/domain/entities/backup_destination.dart';
 import 'package:backup_database/domain/services/i_google_drive_destination_service.dart';
@@ -23,7 +24,6 @@ import 'package:backup_database/infrastructure/external/destinations/google_driv
 import 'package:backup_database/infrastructure/external/upload_session_store.dart';
 import 'package:googleapis/drive/v3.dart' as drive;
 import 'package:http/http.dart' as http;
-import 'package:intl/intl.dart';
 import 'package:path/path.dart' as p;
 import 'package:result_dart/result_dart.dart' as rd;
 
@@ -121,8 +121,7 @@ class GoogleDriveUploader {
       );
       UploadCancellation.throwIfCancelled(isCancelled);
 
-      final dateFolder = DateFormat('yyyy-MM-dd')
-          .format(await sourceFile.lastModified());
+      final dateFolder = RetentionCutoff.dateFolderName();
       final dateFolderId = await _withClient(
         (api, _) => _folderOps.getOrCreateFolder(
           dateFolder,

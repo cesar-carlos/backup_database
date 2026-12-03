@@ -1,0 +1,196 @@
+import 'dart:io';
+
+import 'package:backup_database/domain/entities/backup_destination.dart';
+import 'package:backup_database/infrastructure/external/destinations/local/local_backup_retention.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:path/path.dart' as p;
+
+void main() {
+  late Directory root;
+
+  setUp(() {
+    root = Directory.systemTemp.createTempSync('local-retention-');
+  });
+
+  tearDown(() {
+    if (root.existsSync()) root.deleteSync(recursive: true);
+  });
+
+  test('should keep cutoff-day backups and delete older artifacts', () async {
+    final keepFolder = Directory(p.join(root.path, '2026-11-28'))..createSync();
+    final expiredFolder = Directory(p.join(root.path, '2026-11-27'))
+      ..createSync();
+    File(p.join(keepFolder.path, 'db_full_2026-11-28T09-00-00.bak'))
+        .writeAsStringSync('keep');
+    File(p.join(expiredFolder.path, 'db_full_2026-11-27T09-00-00.bak'))
+        .writeAsStringSync('expired');
+    Directory(p.join(expiredFolder.path, 'nested-empty')).createSync();
+    File(p.join(root.path, 'notes.txt')).writeAsStringSync('user file');
+
+    final result =
+        await LocalBackupRetention(
+          clock: () => DateTime(2026, 12, 3, 11, 15),
+        ).cleanOldBackups(
+          config: LocalDestinationConfig(path: root.path, retentionDays: 5),
+        );
+
+    expect(result.getOrNull(), 1);
+    expect(
+      File(p.join(keepFolder.path, 'db_full_2026-11-28T09-00-00.bak'))
+          .existsSync(),
+      isTrue,
+    );
+    expect(
+      File(
+        p.join(expiredFolder.path, 'db_full_2026-11-27T09-00-00.bak'),
+      ).existsSync(),
+      isFalse,
+    );
+    expect(File(p.join(root.path, 'notes.txt')).existsSync(), isTrue);
+    expect(expiredFolder.existsSync(), isFalse);
+    expect(keepFolder.existsSync(), isTrue);
+  });
+
+  test('should delete expired Firebird .fbk and .nbk artifacts', () async {
+    File(p.join(root.path, 'db_full_2026-11-27T09-00-00.fbk'))
+        .writeAsStringSync('fbk');
+    File(p.join(root.path, 'db_full_2026-11-27T09-00-00.nbk'))
+        .writeAsStringSync('nbk');
+    File(p.join(root.path, 'db_full_2026-11-28T09-00-00.fbk'))
+        .writeAsStringSync('keep');
+
+    final result =
+        await LocalBackupRetention(
+          clock: () => DateTime(2026, 12, 3, 11, 15),
+        ).cleanOldBackups(
+          config: LocalDestinationConfig(path: root.path, retentionDays: 5),
+        );
+
+    expect(result.getOrNull(), 2);
+    expect(
+      File(p.join(root.path, 'db_full_2026-11-28T09-00-00.fbk')).existsSync(),
+      isTrue,
+    );
+    expect(
+      File(p.join(root.path, 'db_full_2026-11-27T09-00-00.fbk')).existsSync(),
+      isFalse,
+    );
+    expect(
+      File(p.join(root.path, 'db_full_2026-11-27T09-00-00.nbk')).existsSync(),
+      isFalse,
+    );
+  });
+
+  test(
+    'should date artifacts by the upload folder, not a date in the db name',
+    () async {
+      final keepFolder = Directory(p.join(root.path, '2026-11-28'))
+        ..createSync();
+      final expiredFolder = Directory(p.join(root.path, '2026-11-27'))
+        ..createSync();
+      File(
+        p.join(
+          keepFolder.path,
+          'client-2020-01-15_full_2026-11-28T09-00-00.bak',
+        ),
+      ).writeAsStringSync('keep');
+      File(
+        p.join(
+          expiredFolder.path,
+          'client-2020-01-15_full_2026-11-27T09-00-00.bak',
+        ),
+      ).writeAsStringSync('expired');
+
+      final result =
+          await LocalBackupRetention(
+            clock: () => DateTime(2026, 12, 3, 11, 15),
+          ).cleanOldBackups(
+            config: LocalDestinationConfig(path: root.path, retentionDays: 5),
+          );
+
+      expect(result.getOrNull(), 1);
+      expect(
+        File(
+          p.join(
+            keepFolder.path,
+            'client-2020-01-15_full_2026-11-28T09-00-00.bak',
+          ),
+        ).existsSync(),
+        isTrue,
+      );
+      expect(expiredFolder.existsSync(), isFalse);
+    },
+  );
+
+  test('should delete expired leftover atomic-copy .tmp files', () async {
+    File(p.join(root.path, 'db_full_2026-11-27T09-00-00.bak.tmp'))
+        .writeAsStringSync('partial');
+    File(p.join(root.path, 'notes.txt.tmp')).writeAsStringSync('user');
+
+    final result =
+        await LocalBackupRetention(
+          clock: () => DateTime(2026, 12, 3, 11, 15),
+        ).cleanOldBackups(
+          config: LocalDestinationConfig(path: root.path, retentionDays: 5),
+        );
+
+    expect(result.getOrNull(), 1);
+    expect(
+      File(p.join(root.path, 'db_full_2026-11-27T09-00-00.bak.tmp'))
+          .existsSync(),
+      isFalse,
+    );
+    expect(File(p.join(root.path, 'notes.txt.tmp')).existsSync(), isTrue);
+  });
+
+  test(
+    'should keep user sql/log/zip files without a backup timestamp',
+    () async {
+      File(p.join(root.path, 'schema.sql')).writeAsStringSync('ddl');
+      File(p.join(root.path, 'error.log')).writeAsStringSync('log');
+      File(p.join(root.path, 'notes.zip')).writeAsStringSync('zip');
+      File(p.join(root.path, 'db_full_2026-11-27T09-00-00.log'))
+          .writeAsStringSync('sybase-log');
+      File(p.join(root.path, 'db_full_2026-11-27T09-00-00.zip'))
+          .writeAsStringSync('compressed');
+
+      final result =
+          await LocalBackupRetention(
+            clock: () => DateTime(2026, 12, 3, 11, 15),
+          ).cleanOldBackups(
+            config: LocalDestinationConfig(path: root.path, retentionDays: 5),
+          );
+
+      expect(result.getOrNull(), 2);
+      expect(File(p.join(root.path, 'schema.sql')).existsSync(), isTrue);
+      expect(File(p.join(root.path, 'error.log')).existsSync(), isTrue);
+      expect(File(p.join(root.path, 'notes.zip')).existsSync(), isTrue);
+      expect(
+        File(p.join(root.path, 'db_full_2026-11-27T09-00-00.log')).existsSync(),
+        isFalse,
+      );
+      expect(
+        File(p.join(root.path, 'db_full_2026-11-27T09-00-00.zip')).existsSync(),
+        isFalse,
+      );
+    },
+  );
+
+  test('should skip cleanup when retentionDays is unlimited', () async {
+    File(p.join(root.path, 'db_full_2020-01-01T09-00-00.bak'))
+        .writeAsStringSync('old');
+
+    final result =
+        await LocalBackupRetention(
+          clock: () => DateTime(2026, 12, 3),
+        ).cleanOldBackups(
+          config: LocalDestinationConfig(path: root.path, retentionDays: 0),
+        );
+
+    expect(result.getOrNull(), 0);
+    expect(
+      File(p.join(root.path, 'db_full_2020-01-01T09-00-00.bak')).existsSync(),
+      isTrue,
+    );
+  });
+}

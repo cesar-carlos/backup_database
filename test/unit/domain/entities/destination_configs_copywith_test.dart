@@ -2,6 +2,28 @@ import 'package:backup_database/domain/entities/backup_destination.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {
+  group('LocalDestinationConfig', () {
+    test('fromJson reads retentionDays from destination definition', () {
+      expect(
+        LocalDestinationConfig.fromJson({
+          'path': 'D:/backups',
+          'retentionDays': '5',
+        }).retentionDays,
+        5,
+      );
+    });
+
+    test('copyWith propagates protectedBackupIdShortPrefixes', () {
+      const base = LocalDestinationConfig(path: 'D:/backups');
+      final copied = base.copyWith(
+        protectedBackupIdShortPrefixes: const {'abc12345'},
+      );
+      expect(copied.protectedBackupIdShortPrefixes, equals(const {'abc12345'}));
+      expect(copied.path, base.path);
+      expect(copied.retentionDays, base.retentionDays);
+    });
+  });
+
   group('GoogleDriveDestinationConfig', () {
     test('fromJson uses defaults for absent optional fields', () {
       final config = GoogleDriveDestinationConfig.fromJson({
@@ -14,6 +36,30 @@ void main() {
       expect(config.refreshToken, '');
       expect(config.retentionDays, 30);
       expect(config.protectedBackupIdShortPrefixes, isEmpty);
+    });
+
+    test('fromJson reads retentionDays from destination definition', () {
+      expect(
+        GoogleDriveDestinationConfig.fromJson({
+          'folderId': 'root-folder',
+          'retentionDays': 5,
+        }).retentionDays,
+        5,
+      );
+      expect(
+        GoogleDriveDestinationConfig.fromJson({
+          'folderId': 'root-folder',
+          'retentionDays': '5',
+        }).retentionDays,
+        5,
+      );
+      expect(
+        GoogleDriveDestinationConfig.fromJson({
+          'folderId': 'root-folder',
+          'retentionDays': 5.0,
+        }).retentionDays,
+        5,
+      );
     });
 
     group('copyWith', () {

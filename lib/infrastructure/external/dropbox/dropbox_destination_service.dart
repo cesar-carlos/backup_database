@@ -6,6 +6,7 @@ import 'package:backup_database/core/errors/failure_codes.dart';
 import 'package:backup_database/core/utils/backup_artifact_utils.dart';
 import 'package:backup_database/core/utils/file_hash_utils.dart';
 import 'package:backup_database/core/utils/logger_service.dart';
+import 'package:backup_database/core/utils/retention_cutoff.dart';
 import 'package:backup_database/core/utils/upload_cancellation.dart';
 import 'package:backup_database/domain/entities/backup_destination.dart';
 import 'package:backup_database/domain/services/i_dropbox_destination_service.dart';
@@ -19,7 +20,6 @@ import 'package:backup_database/infrastructure/external/dropbox/dropbox_retentio
 import 'package:backup_database/infrastructure/external/dropbox/dropbox_simple_uploader.dart';
 import 'package:backup_database/infrastructure/external/dropbox/dropbox_upload_recovery.dart';
 import 'package:flutter/foundation.dart';
-import 'package:intl/intl.dart';
 import 'package:path/path.dart' as p;
 import 'package:result_dart/result_dart.dart' as rd;
 
@@ -83,8 +83,7 @@ class DropboxDestinationService implements IDropboxDestinationService {
       }
       UploadCancellation.throwIfCancelled(isCancelled);
 
-      final dateFolder = DateFormat('yyyy-MM-dd')
-          .format(await sourceFile.lastModified());
+      final dateFolder = RetentionCutoff.dateFolderName();
       final dateFolderPath = '$mainFolderPath/$dateFolder';
       final dateFolderResult = await _folderOps.getOrCreateFolder(
         dateFolderPath,

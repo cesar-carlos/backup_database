@@ -103,6 +103,7 @@ class _LicensedDestinationList extends StatelessWidget {
               destination: destination,
               selected: selectedDestinationIds.contains(destination.id),
               blocked: isBlocked(destination.type),
+              disabled: !destination.enabled,
               onToggled: onDestinationToggled,
             );
           }).toList(),
@@ -117,12 +118,14 @@ class _DestinationRow extends StatelessWidget {
     required this.destination,
     required this.selected,
     required this.blocked,
+    required this.disabled,
     required this.onToggled,
   });
 
   final BackupDestination destination;
   final bool selected;
   final bool blocked;
+  final bool disabled;
   final void Function(String destinationId, bool selected) onToggled;
 
   @override
@@ -147,13 +150,14 @@ class _DestinationRow extends StatelessWidget {
                   children: [
                     Flexible(
                       child: Text(
-                        blocked
-                            ? '${_destinationTypeName(destination.type)} '
-                                  '(Requer licença)'
-                            : _destinationTypeName(destination.type),
+                        _destinationCaption(
+                          destination.type,
+                          blocked: blocked,
+                          disabled: disabled,
+                        ),
                         style: FluentTheme.of(context).typography.caption
                             ?.copyWith(
-                              color: blocked
+                              color: (blocked || disabled)
                                   ? FluentTheme.of(context)
                                         .resources
                                         .controlStrokeColorDefault
@@ -194,6 +198,17 @@ class _DestinationRow extends StatelessWidget {
                 );
                 return;
               }
+              if ((value ?? false) && disabled) {
+                unawaited(
+                  FluentInfoBarFeedback.showWarning(
+                    context,
+                    message:
+                        'Este destino está desabilitado. Ative-o em Destinos '
+                        'para usar em agendamentos.',
+                  ),
+                );
+                return;
+              }
               onToggled(destination.id, value ?? false);
             },
           ),
@@ -201,6 +216,17 @@ class _DestinationRow extends StatelessWidget {
       ),
     );
   }
+}
+
+String _destinationCaption(
+  DestinationType type, {
+  required bool blocked,
+  required bool disabled,
+}) {
+  final typeName = _destinationTypeName(type);
+  if (disabled) return '$typeName (Desativado)';
+  if (blocked) return '$typeName (Requer licença)';
+  return typeName;
 }
 
 String _destinationTypeName(DestinationType type) {

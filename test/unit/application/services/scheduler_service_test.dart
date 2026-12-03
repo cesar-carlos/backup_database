@@ -947,6 +947,13 @@ void main() {
           () => notificationService.notifyBackupComplete(any()),
         ).thenAnswer((_) async => const rd.Success(true));
         when(() => progressNotifier.failBackup(any())).thenReturn(null);
+        when(
+          () => cleanupService.cleanOldBackups(
+            destinations: any(named: 'destinations'),
+            backupHistoryId: any(named: 'backupHistoryId'),
+            schedule: any(named: 'schedule'),
+          ),
+        ).thenAnswer((_) async => const rd.Success(rd.unit));
 
         final result = await service.executeNow(scheduleId);
 
@@ -960,6 +967,162 @@ void main() {
         expect(
           capturedHistory.errorMessage,
           contains('falhou ao enviar para destinos'),
+        );
+        verify(
+          () => cleanupService.cleanOldBackups(
+            destinations: any(named: 'destinations'),
+            backupHistoryId: 'history-error',
+            schedule: any(named: 'schedule'),
+          ),
+        ).called(1);
+      },
+    );
+
+    test(
+      'executeNow skips disabled destinations for upload and cleanup',
+      () async {
+        final enabled = BackupDestination(
+          id: 'dest-on',
+          name: 'Local on',
+          type: DestinationType.local,
+          config: '{"path":"D:/on"}',
+        );
+        final disabled = BackupDestination(
+          id: 'dest-off',
+          name: 'Local off',
+          type: DestinationType.local,
+          enabled: false,
+          config: '{"path":"D:/off"}',
+        );
+        final schedule = buildSchedule().copyWith(
+          destinationIds: [enabled.id, disabled.id],
+        );
+        final backupPath = '${tempDir.path}${Platform.pathSeparator}ok.bak';
+        final backupFile = File(backupPath)..writeAsStringSync('backup');
+        final history = BackupHistory(
+          id: 'history-disabled',
+          scheduleId: schedule.id,
+          databaseName: schedule.name,
+          databaseType: schedule.databaseType.name,
+          backupPath: backupFile.path,
+          fileSize: 1024,
+          status: BackupStatus.success,
+          startedAt: DateTime.now().subtract(const Duration(seconds: 5)),
+        );
+
+        when(
+          () => scheduleRepository.getById(scheduleId),
+        ).thenAnswer((_) async => rd.Success(schedule));
+        when(
+          () => destinationRepository.getByIds(any()),
+        ).thenAnswer((_) async => rd.Success([enabled, disabled]));
+        when(
+          () => backupOrchestratorService.executeBackup(
+            schedule: any(named: 'schedule'),
+            outputDirectory: any(named: 'outputDirectory'),
+          ),
+        ).thenAnswer((_) async => rd.Success(history));
+        when(
+          () => notificationService.notifyBackupComplete(any()),
+        ).thenAnswer((_) async => const rd.Success(true));
+        when(
+          () => destinationOrchestrator.uploadToAllDestinations(
+            sourceFilePath: any(named: 'sourceFilePath'),
+            destinations: any(named: 'destinations'),
+            isCancelled: any(named: 'isCancelled'),
+            backupId: any(named: 'backupId'),
+            onProgress: any(named: 'onProgress'),
+          ),
+        ).thenAnswer((invocation) async {
+          final dests =
+              invocation.namedArguments[#destinations]
+                  as List<BackupDestination>;
+          return List.generate(dests.length, (_) => const rd.Success(()));
+        });
+        when(
+          () => cleanupService.cleanOldBackups(
+            destinations: any(named: 'destinations'),
+            backupHistoryId: any(named: 'backupHistoryId'),
+            schedule: any(named: 'schedule'),
+          ),
+        ).thenAnswer((_) async => const rd.Success(rd.unit));
+        when(
+          () => scheduleCalculator.getNextRunTime(any()),
+        ).thenReturn(DateTime.now().add(const Duration(days: 1)));
+        when(
+          () => scheduleRepository.update(any()),
+        ).thenAnswer((_) async => rd.Success(schedule));
+
+        final result = await service.executeNow(scheduleId);
+
+        expect(result.isSuccess(), isTrue);
+        final uploaded =
+            verify(
+                  () => destinationOrchestrator.uploadToAllDestinations(
+                    sourceFilePath: any(named: 'sourceFilePath'),
+                    destinations: captureAny(named: 'destinations'),
+                    isCancelled: any(named: 'isCancelled'),
+                    backupId: any(named: 'backupId'),
+                    onProgress: any(named: 'onProgress'),
+                  ),
+                ).captured.single
+                as List<BackupDestination>;
+        expect(uploaded.map((d) => d.id), ['dest-on']);
+        final cleaned =
+            verify(
+                  () => cleanupService.cleanOldBackups(
+                    destinations: captureAny(named: 'destinations'),
+                    backupHistoryId: any(named: 'backupHistoryId'),
+                    schedule: any(named: 'schedule'),
+                  ),
+                ).captured.single
+                as List<BackupDestination>;
+        expect(cleaned.map((d) => d.id), ['dest-on']);
+      },
+    );
+
+    test(
+      'executeNow fails when every linked destination is disabled',
+      () async {
+        final disabled = BackupDestination(
+          id: 'dest-off',
+          name: 'Local off',
+          type: DestinationType.local,
+          enabled: false,
+          config: '{"path":"D:/off"}',
+        );
+        final schedule = buildSchedule().copyWith(
+          destinationIds: [disabled.id],
+        );
+
+        when(
+          () => scheduleRepository.getById(scheduleId),
+        ).thenAnswer((_) async => rd.Success(schedule));
+        when(
+          () => destinationRepository.getByIds(any()),
+        ).thenAnswer((_) async => rd.Success([disabled]));
+        when(() => licensePolicyService.setRunContext(any())).thenReturn(null);
+        when(() => licensePolicyService.clearRunContext()).thenReturn(null);
+
+        final result = await service.executeNow(scheduleId);
+
+        expect(result.isError(), isTrue);
+        expect(
+          result.exceptionOrNull().toString(),
+          contains('desabilitados'),
+        );
+        verifyNever(
+          () => backupOrchestratorService.executeBackup(
+            schedule: any(named: 'schedule'),
+            outputDirectory: any(named: 'outputDirectory'),
+          ),
+        );
+        verifyNever(
+          () => cleanupService.cleanOldBackups(
+            destinations: any(named: 'destinations'),
+            backupHistoryId: any(named: 'backupHistoryId'),
+            schedule: any(named: 'schedule'),
+          ),
         );
       },
     );

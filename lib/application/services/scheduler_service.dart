@@ -452,7 +452,7 @@ class SchedulerService
       return rd.Failure(canceledAtStart.exceptionOrNull()!);
     }
 
-    late final List<BackupDestination> destinations;
+    late List<BackupDestination> destinations;
     if (isRemoteCommand) {
       // ADR-001: destinos do servidor nao sao usados no fluxo
       // server-first; validacao/lookup ignorados para permitir
@@ -471,6 +471,26 @@ class SchedulerService
             '${missingIds.join(", ")}';
         LoggerService.error(errorMessage);
         return rd.Failure(ValidationFailure(message: errorMessage));
+      }
+
+      final disabledDestinations = destinations
+          .where((destination) => !destination.enabled)
+          .toList();
+      if (disabledDestinations.isNotEmpty) {
+        LoggerService.info(
+          'Ignorando destinos desabilitados em ${schedule.name}: '
+          '${disabledDestinations.map((d) => d.name).join(", ")}',
+        );
+        destinations = destinations
+            .where((destination) => destination.enabled)
+            .toList();
+      }
+      if (destinations.isEmpty && schedule.destinationIds.isNotEmpty) {
+        const errorMessage =
+            'Todos os destinos vinculados ao agendamento estão '
+            'desabilitados. Reative um destino ou altere o agendamento.';
+        LoggerService.error(errorMessage);
+        return const rd.Failure(ValidationFailure(message: errorMessage));
       }
     }
 
@@ -779,6 +799,7 @@ class SchedulerService
         );
 
         _safeFailBackup(errorMessage);
+        await _cleanOldBackupsForContext(context);
         return rd.Failure(failure);
       }
 
@@ -815,7 +836,6 @@ class SchedulerService
     required Duration uploadDuration,
   }) async {
     final schedule = context.schedule;
-    final destinations = context.destinations;
     final backupHistory = context.backupHistory;
     final tempBackupPath = context.tempBackupPath;
     final isRemoteCommand = context.isRemoteCommand;
@@ -871,19 +891,7 @@ class SchedulerService
       '(baseado em lastRunAt: $now, tipo: ${schedule.scheduleType})',
     );
 
-    late final Duration cleanupDuration;
-    if (!isRemoteCommand) {
-      final cleanupStopwatch = Stopwatch()..start();
-      await _cleanupService.cleanOldBackups(
-        destinations: destinations,
-        backupHistoryId: backupHistory.id,
-        schedule: schedule,
-      );
-      cleanupStopwatch.stop();
-      cleanupDuration = cleanupStopwatch.elapsed;
-    } else {
-      cleanupDuration = Duration.zero;
-    }
+    final cleanupDuration = await _cleanOldBackupsForContext(context);
 
     final updatedMetrics = _mergeUploadAndCleanupMetrics(
       backupHistory.metrics,
@@ -1016,6 +1024,28 @@ class SchedulerService
       schedule: schedule,
       backupHistory: backupHistory,
     );
+  }
+
+  Future<Duration> _cleanOldBackupsForContext(
+    _ScheduledBackupContext context,
+  ) async {
+    if (context.isRemoteCommand) return Duration.zero;
+
+    final cleanupStopwatch = Stopwatch()..start();
+    final cleanupResult = await _cleanupService.cleanOldBackups(
+      destinations: context.destinations,
+      backupHistoryId: context.backupHistory.id,
+      schedule: context.schedule,
+    );
+    cleanupResult.fold(
+      (_) {},
+      (failure) => LoggerService.warning(
+        'Limpeza de retenção incompleta após '
+        '${context.schedule.name}: ${_failureMessage(failure)}',
+      ),
+    );
+    cleanupStopwatch.stop();
+    return cleanupStopwatch.elapsed;
   }
 
   Future<List<BackupDestination>> _getDestinations(List<String> ids) async {

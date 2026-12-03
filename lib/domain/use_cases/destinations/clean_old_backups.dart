@@ -122,12 +122,7 @@ class CleanOldBackups {
     switch (type) {
       case DestinationType.local:
         return _localService.cleanOldBackups(
-          config: LocalDestinationConfig(
-            path: configJson['path'] as String,
-            createSubfoldersByDate:
-                configJson['createSubfoldersByDate'] as bool? ?? true,
-            retentionDays: configJson['retentionDays'] as int? ?? 30,
-          ),
+          config: LocalDestinationConfig.fromJson(configJson),
         );
       case DestinationType.ftp:
         return _ftpService.cleanOldBackups(
@@ -135,21 +130,11 @@ class CleanOldBackups {
         );
       case DestinationType.googleDrive:
         return _googleDriveService.cleanOldBackups(
-          config: GoogleDriveDestinationConfig(
-            folderId: configJson['folderId'] as String,
-            folderName: configJson['folderName'] as String? ?? 'Backups',
-            accessToken: configJson['accessToken'] as String? ?? '',
-            refreshToken: configJson['refreshToken'] as String? ?? '',
-            retentionDays: configJson['retentionDays'] as int? ?? 30,
-          ),
+          config: GoogleDriveDestinationConfig.fromJson(configJson),
         );
       case DestinationType.dropbox:
         return _dropboxService.cleanOldBackups(
-          config: DropboxDestinationConfig(
-            folderPath: configJson['folderPath'] as String? ?? '',
-            folderName: configJson['folderName'] as String? ?? 'Backups',
-            retentionDays: configJson['retentionDays'] as int? ?? 30,
-          ),
+          config: DropboxDestinationConfig.fromJson(configJson),
         );
       case DestinationType.nextcloud:
         return _nextcloudService.cleanOldBackups(

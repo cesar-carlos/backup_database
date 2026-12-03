@@ -96,4 +96,34 @@ class NextcloudFolderOps {
       requestedPath: url.path,
     );
   }
+
+  Future<List<String>> listFiles({
+    required Dio dio,
+    required NextcloudDestinationConfig config,
+    required String path,
+  }) async {
+    final url = NextcloudWebdavUtils.buildDavUrl(
+      serverUrl: config.serverUrl,
+      username: config.username,
+      path: path,
+    );
+
+    final response = await dio.requestUri(
+      url,
+      data: _propfindResourcetypeBody,
+      options: Options(
+        method: 'PROPFIND',
+        headers: {'Depth': '1', 'Content-Type': 'application/xml'},
+      ),
+    );
+
+    final data = response.data;
+    final xmlStr = data is String ? data : data?.toString() ?? '';
+    if (xmlStr.isEmpty) return const [];
+
+    return NextcloudWebdavUtils.parseFileNamesFromPropfind(
+      xmlStr: xmlStr,
+      requestedPath: url.path,
+    );
+  }
 }

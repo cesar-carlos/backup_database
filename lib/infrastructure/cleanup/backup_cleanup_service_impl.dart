@@ -53,12 +53,38 @@ class BackupCleanupServiceImpl implements IBackupCleanupService {
     Schedule? schedule,
   }) async {
     try {
+      final activeDestinations = destinations
+          .where((destination) => destination.enabled)
+          .toList();
+      if (activeDestinations.length != destinations.length) {
+        LoggerService.info(
+          'Limpeza ignorando '
+          '${destinations.length - activeDestinations.length} '
+          'destino(s) desabilitado(s)',
+        );
+      }
+      if (activeDestinations.isEmpty) {
+        return const rd.Success(());
+      }
+
       final protectedShortIds = await _computeProtectedShortIds(
         schedule,
-        destinations,
+        activeDestinations,
       );
+      if (protectedShortIds == null) {
+        LoggerService.warning(
+          'Limpeza adiada: não foi possível calcular a retenção Sybase',
+        );
+        return const rd.Failure(
+          BackupFailure(
+            message:
+                'Limpeza adiada: não foi possível calcular a retenção Sybase',
+            code: FailureCodes.cleanupFailed,
+          ),
+        );
+      }
 
-      for (final destination in destinations) {
+      for (final destination in activeDestinations) {
         await _cleanDestination(
           destination,
           backupHistoryId,
@@ -77,7 +103,9 @@ class BackupCleanupServiceImpl implements IBackupCleanupService {
     }
   }
 
-  Future<Set<String>> _computeProtectedShortIds(
+  /// `null` means Sybase protection could not be computed — caller must
+  /// skip deletion rather than treat the set as empty (fail-open).
+  Future<Set<String>?> _computeProtectedShortIds(
     Schedule? schedule,
     List<BackupDestination> destinations,
   ) async {
@@ -88,17 +116,25 @@ class BackupCleanupServiceImpl implements IBackupCleanupService {
     final historiesResult = await _backupHistoryRepository.getBySchedule(
       schedule.id,
     );
-    if (historiesResult.isError()) return const {};
+    if (historiesResult.isError()) {
+      LoggerService.warning(
+        'Falha ao buscar histórico Sybase para retenção: '
+        '${historiesResult.exceptionOrNull()}',
+      );
+      return null;
+    }
 
     final histories = historiesResult.getOrNull() ?? [];
     if (histories.isEmpty) return const {};
 
-    var maxRetention = 30;
-    for (final d in destinations) {
+    int? maxRetention;
+    for (final d in destinations.where((destination) => destination.enabled)) {
       try {
         final config = jsonDecode(d.config) as Map<String, dynamic>;
-        final days = config['retentionDays'] as int? ?? 30;
-        if (days > maxRetention) maxRetention = days;
+        final days = retentionDaysFromJson(config['retentionDays']);
+        if (maxRetention == null || days > maxRetention) {
+          maxRetention = days;
+        }
       } on Object {
         // ignore invalid configs
       }
@@ -106,7 +142,7 @@ class BackupCleanupServiceImpl implements IBackupCleanupService {
 
     final protected = _computeRetention(
       histories: histories,
-      retentionDays: maxRetention,
+      retentionDays: maxRetention ?? 30,
     );
     return SybaseBackupPathSuffix.toShortIds(protected);
   }
@@ -116,6 +152,8 @@ class BackupCleanupServiceImpl implements IBackupCleanupService {
     String backupHistoryId,
     Set<String> protectedShortIds,
   ) async {
+    if (!destination.enabled) return;
+
     try {
       final licenseCheck = await _licensePolicyService
           .validateDestinationCapabilities(destination);
@@ -134,6 +172,7 @@ class BackupCleanupServiceImpl implements IBackupCleanupService {
           await _cleanLocal(
             destination,
             configJson,
+            backupHistoryId,
             protectedShortIds,
           );
 
@@ -193,14 +232,18 @@ class BackupCleanupServiceImpl implements IBackupCleanupService {
   Future<void> _cleanLocal(
     BackupDestination destination,
     Map<String, dynamic> configJson,
+    String backupHistoryId,
     Set<String> protectedShortIds,
   ) async {
-    final config = LocalDestinationConfig(
-      path: configJson['path'] as String,
-      retentionDays: configJson['retentionDays'] as int? ?? 30,
+    final config = LocalDestinationConfig.fromJson(configJson).copyWith(
       protectedBackupIdShortPrefixes: protectedShortIds,
     );
-    await _localDestinationService.cleanOldBackups(config: config);
+    await _runCleanup(
+      label: 'local',
+      destination: destination,
+      backupHistoryId: backupHistoryId,
+      clean: () => _localDestinationService.cleanOldBackups(config: config),
+    );
   }
 
   Future<void> _cleanFtp(
@@ -212,7 +255,7 @@ class BackupCleanupServiceImpl implements IBackupCleanupService {
     final configWithProtected = FtpDestinationConfig.fromJson(
       configJson,
     ).copyWith(protectedBackupIdShortPrefixes: protectedShortIds);
-    await _runRemoteCleanup(
+    await _runCleanup(
       label: 'FTP',
       destination: destination,
       backupHistoryId: backupHistoryId,
@@ -230,7 +273,7 @@ class BackupCleanupServiceImpl implements IBackupCleanupService {
     final config = GoogleDriveDestinationConfig.fromJson(
       configJson,
     ).copyWith(protectedBackupIdShortPrefixes: protectedShortIds);
-    await _runRemoteCleanup(
+    await _runCleanup(
       label: 'Google Drive',
       destination: destination,
       backupHistoryId: backupHistoryId,
@@ -248,7 +291,7 @@ class BackupCleanupServiceImpl implements IBackupCleanupService {
     final config = DropboxDestinationConfig.fromJson(
       configJson,
     ).copyWith(protectedBackupIdShortPrefixes: protectedShortIds);
-    await _runRemoteCleanup(
+    await _runCleanup(
       label: 'Dropbox',
       destination: destination,
       backupHistoryId: backupHistoryId,
@@ -265,7 +308,7 @@ class BackupCleanupServiceImpl implements IBackupCleanupService {
     final config = NextcloudDestinationConfig.fromJson(
       configJson,
     ).copyWith(protectedBackupIdShortPrefixes: protectedShortIds);
-    await _runRemoteCleanup(
+    await _runCleanup(
       label: 'Nextcloud',
       destination: destination,
       backupHistoryId: backupHistoryId,
@@ -273,16 +316,7 @@ class BackupCleanupServiceImpl implements IBackupCleanupService {
     );
   }
 
-  /// Executa a função `clean` para uma destination remota e centraliza:
-  ///  - log estruturado em caso de falha;
-  ///  - registro de erro idempotente no histórico do backup;
-  ///  - envio de notificação de warning.
-  ///
-  /// Substitui as quatro implementações praticamente idênticas que existiam
-  /// para FTP, Google Drive, Dropbox e Nextcloud, eliminando ~120 linhas
-  /// duplicadas e o risco de evoluir o tratamento de erro em apenas um
-  /// destino.
-  Future<void> _runRemoteCleanup({
+  Future<void> _runCleanup({
     required String label,
     required BackupDestination destination,
     required String backupHistoryId,

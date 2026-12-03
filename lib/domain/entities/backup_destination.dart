@@ -4,6 +4,13 @@ import 'package:uuid/uuid.dart';
 
 enum DestinationType { local, ftp, googleDrive, dropbox, nextcloud }
 
+int retentionDaysFromJson(Object? value, {int fallback = 30}) {
+  if (value is int) return value;
+  if (value is num) return value.round();
+  if (value is String) return int.tryParse(value.trim()) ?? fallback;
+  return fallback;
+}
+
 class BackupDestination {
   BackupDestination({
     required this.name,
@@ -68,10 +75,29 @@ class LocalDestinationConfig {
     return LocalDestinationConfig(
       path: json['path'] as String,
       createSubfoldersByDate: json['createSubfoldersByDate'] as bool? ?? true,
-      retentionDays: json['retentionDays'] as int? ?? 30,
+      retentionDays: retentionDaysFromJson(json['retentionDays']),
       enableHashValidation: json['enableHashValidation'] as bool? ?? true,
     );
   }
+
+  LocalDestinationConfig copyWith({
+    String? path,
+    bool? createSubfoldersByDate,
+    int? retentionDays,
+    Set<String>? protectedBackupIdShortPrefixes,
+    bool? enableHashValidation,
+  }) {
+    return LocalDestinationConfig(
+      path: path ?? this.path,
+      createSubfoldersByDate:
+          createSubfoldersByDate ?? this.createSubfoldersByDate,
+      retentionDays: retentionDays ?? this.retentionDays,
+      protectedBackupIdShortPrefixes:
+          protectedBackupIdShortPrefixes ?? this.protectedBackupIdShortPrefixes,
+      enableHashValidation: enableHashValidation ?? this.enableHashValidation,
+    );
+  }
+
   final String path;
   final bool createSubfoldersByDate;
   final int retentionDays;
@@ -133,7 +159,7 @@ class FtpDestinationConfig {
       password: json['password'] as String,
       remotePath: json['remotePath'] as String? ?? '/',
       useFtps: json['useFtps'] as bool? ?? false,
-      retentionDays: json['retentionDays'] as int? ?? 30,
+      retentionDays: retentionDaysFromJson(json['retentionDays']),
       enableResume: json['enableResume'] as bool? ?? true,
       keepPartOnCancel: json['keepPartOnCancel'] as bool? ?? true,
       maxAttempts: json['maxAttempts'] as int?,
@@ -266,7 +292,7 @@ class GoogleDriveDestinationConfig {
       folderName: json['folderName'] as String? ?? 'Backups',
       accessToken: json['accessToken'] as String? ?? '',
       refreshToken: json['refreshToken'] as String? ?? '',
-      retentionDays: json['retentionDays'] as int? ?? 30,
+      retentionDays: retentionDaysFromJson(json['retentionDays']),
     );
   }
 
@@ -317,7 +343,7 @@ class DropboxDestinationConfig {
     return DropboxDestinationConfig(
       folderPath: json['folderPath'] as String? ?? '',
       folderName: json['folderName'] as String? ?? 'Backups',
-      retentionDays: json['retentionDays'] as int? ?? 30,
+      retentionDays: retentionDaysFromJson(json['retentionDays']),
     );
   }
 
@@ -381,7 +407,7 @@ class NextcloudDestinationConfig {
       folderName: json['folderName'] as String? ?? 'Backups',
       allowInvalidCertificates:
           json['allowInvalidCertificates'] as bool? ?? false,
-      retentionDays: json['retentionDays'] as int? ?? 30,
+      retentionDays: retentionDaysFromJson(json['retentionDays']),
       enableStrongIntegrityValidation:
           json['enableStrongIntegrityValidation'] as bool? ?? false,
       enableReadBackValidation:
