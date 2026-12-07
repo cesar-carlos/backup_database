@@ -5,6 +5,22 @@
     <link>https://github.com/cesar-carlos/backup_database/releases</link>
     <description>Backup Database updates feed</description>
     <item>
+      <title>Version 3.6.21</title>
+      <pubDate>Mon, 07 Dec 2026 20:12:41 +0000</pubDate>
+      <description>Esta versão melhora o diagnóstico de falhas na renovação da autorização do Google Drive.
+
+- Registra status HTTP, código, descrição e subtipo do erro OAuth.
+- Mascara tokens e segredos conhecidos e omite o corpo completo da resposta.
+- Trata respostas inválidas sem expor o conteúdo recebido.
+
+Para atualizar o servidor Windows, execute `BackupDatabase-Setup-3.6.21.exe` sobre a instalação existente. Os novos registros ficam em `C:\ProgramData\BackupDatabase\logs`, com o prefixo `Google OAuth: falha na renovação de acesso`.
+
+Validação: 80 testes locais de regressão, análise estática, build Windows Release e CI do PR #26 aprovados. Inclui arquivo SHA-256 para conferir a integridade do instalador.
+
+Esta versão adiciona diagnóstico; autorizações revogadas ou expiradas ainda podem exigir novo login no Google.</description>
+      <enclosure url="https://github.com/cesar-carlos/backup_database/releases/download/v3.6.21/BackupDatabase-Setup-3.6.21.exe" sparkle:version="3.6.21" sparkle:os="windows" length="44470116" type="application/octet-stream" sha256="785da25a9bc4f89007005d08d2c92ec8fb7cf2d855f5720abafd0cd4dffcc6d8" />
+    </item>
+    <item>
       <title>Version 3.6.20</title>
       <pubDate>Thu, 03 Dec 2026 20:06:34 +0000</pubDate>
       <description>## Summary
@@ -907,18 +923,6 @@ O workflow `update-appcast.yml` rodará automaticamente após esta release ser p
 - BackupDatabase-Setup-3.2.0.exe
 - BackupDatabase-Setup-3.2.0.exe.sha256</description>
       <enclosure url="https://github.com/cesar-carlos/backup_database/releases/download/v3.2.0/BackupDatabase-Setup-3.2.0.exe" sparkle:version="3.2.0" sparkle:os="windows" length="38249065" type="application/octet-stream" sha256="099d07f3b2c6cd74e07c95d509d3286099fbd9116cda7f0f4125efa6f4f23433" />
-    </item>
-    <item>
-      <title>Version 3.1.0</title>
-      <pubDate>Tue, 19 May 2026 15:03:08 +0000</pubDate>
-      <description>## What's Changed
-* feat(remote-execution): resume backups and release 3.1.0 by @cesar-carlos in https://github.com/cesar-carlos/backup_database/pull/1
-
-## New Contributors
-* @cesar-carlos made their first contribution in https://github.com/cesar-carlos/backup_database/pull/1
-
-**Full Changelog**: https://github.com/cesar-carlos/backup_database/compare/v3.0.1...v3.1.0</description>
-      <enclosure url="https://github.com/cesar-carlos/backup_database/releases/download/v3.1.0/BackupDatabase-Setup-3.1.0.exe" sparkle:version="3.1.0" sparkle:os="windows" length="38182885" type="application/octet-stream" sha256="d3632678f6e1b73af1606caa43dbee970cc8243a9791111441ac686632f14c68" />
     </item>
   </channel>
 </rss>
