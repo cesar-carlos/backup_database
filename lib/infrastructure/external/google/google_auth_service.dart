@@ -7,6 +7,7 @@ import 'package:backup_database/core/errors/google_drive_failure.dart';
 import 'package:backup_database/core/utils/logger_service.dart';
 import 'package:backup_database/domain/services/i_secure_credential_service.dart';
 import 'package:backup_database/infrastructure/external/google/google_oauth_config_store.dart';
+import 'package:backup_database/infrastructure/external/google/google_oauth_failure_diagnostics.dart';
 import 'package:backup_database/infrastructure/external/oauth/oauth_loopback_callback.dart';
 import 'package:backup_database/infrastructure/external/oauth/oauth_session_lock.dart';
 import 'package:flutter/foundation.dart';
@@ -510,10 +511,21 @@ class GoogleAuthService {
       ).timeout(requestTimeout);
       _checkGeneration(generation);
       if (response.statusCode != 200) {
-        final data = jsonDecode(response.body) as Map<String, dynamic>;
+        final diagnostics = GoogleOAuthFailureDiagnostics(
+          statusCode: response.statusCode,
+          body: response.body,
+          sensitiveValues: [
+            _cachedAccessToken,
+            _cachedRefreshToken,
+            _clientSecret,
+            _clientId,
+            _cachedEmail,
+          ],
+        );
+        LoggerService.warning(diagnostics.message);
         return rd.Failure(
           GoogleDriveFailure(
-            message: data['error'] == 'invalid_grant'
+            message: diagnostics.isInvalidGrant
                 ? 'Autorização Google revogada ou expirada. Faça login novamente.'
                 : 'Não foi possível renovar o acesso ao Google '
                       '(HTTP ${response.statusCode}). Tente novamente.',

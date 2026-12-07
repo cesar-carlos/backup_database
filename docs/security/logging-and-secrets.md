@@ -23,6 +23,17 @@ para diagnostico. A implementacao central fica em
 
 ## Limites e registros antigos
 
+Falhas HTTP na renovacao OAuth do Google geram um aviso com o prefixo
+`Google OAuth: falha na renovação de acesso`, status HTTP e somente os campos
+textuais `error`, `error_description` e `error_subtype`, quando presentes.
+O corpo completo, cabecalhos e parametros da requisicao nunca sao registrados
+por esse diagnostico. Respostas invalidas registram apenas status e formato.
+Credenciais conhecidas (inclusive valores codificados em URL), identificador
+do cliente e email sao ocultados; o filtro central tambem e aplicado.
+Cada campo e limitado a 512 caracteres apos a filtragem e caracteres de
+controle sao removidos. Esses registros ajudam a distinguir causas como
+`invalid_grant` e `invalid_rapt`, mas a resposta do Google pode ser generica.
+
 A ocultacao usa nomes de campos e padroes conhecidos. Nao garante detectar
 todo segredo em texto livre, conteudo codificado ou formatos desconhecidos.
 Evite registrar corpos completos de autenticacao ou configuracoes, mesmo

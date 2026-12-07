@@ -1,6 +1,8 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:io';
 
+import 'package:backup_database/core/utils/logger_service.dart';
 import 'package:backup_database/core/utils/unit.dart';
 import 'package:backup_database/domain/services/i_secure_credential_service.dart';
 import 'package:backup_database/infrastructure/external/destinations/google_drive/google_drive_auth_client.dart';
@@ -403,12 +405,104 @@ void main() {
 
   test('revoked grant explains when a new login is required', () async {
     status = 400;
-    final result = await (await create()).signInSilently();
+    final lines = <String>[];
+    final result = await runZoned(
+      () async => (await create()).signInSilently(),
+      zoneSpecification: ZoneSpecification(
+        print: (_, _, _, line) => lines.add(line),
+      ),
+    );
+    expect(lines.join('\n'), contains('"http_status":400'));
+    expect(lines.join('\n'), contains('"error":"invalid_grant"'));
     expect(
       result.exceptionOrNull().toString(),
       contains('Faça login novamente'),
     );
   });
+
+  test(
+    'refresh failure hides echoed credentials in console and file',
+    () async {
+      LoggerService.resetForTesting();
+      final directory = await Directory.systemTemp.createTemp(
+        'google-oauth-log-',
+      );
+      addTearDown(() async {
+        LoggerService.resetForTesting();
+        // Queued log writes can still hold a Windows file handle after the
+        // record becomes readable. Retry only that transient sharing violation.
+        for (var attempt = 0; ; attempt++) {
+          try {
+            await directory.delete(recursive: true);
+            break;
+          } on FileSystemException catch (error) {
+            if (error.osError?.errorCode != 32 || attempt == 49) rethrow;
+            await Future<void>.delayed(const Duration(milliseconds: 20));
+          }
+        }
+      });
+      const access = 'access-private-123';
+      const refresh = 'refresh-private-456';
+      const secret = 'secret+private-789';
+      saved['accessToken'] = access;
+      saved['refreshToken'] = refresh;
+      final transport = MockClient(
+        (_) async => http.Response(
+          jsonEncode({
+            'error': 'invalid_grant',
+            'error_description':
+                'Token has been expired or revoked. '
+                '$access $refresh $secret ${Uri.encodeComponent(secret)} '
+                'Bearer other-private-token',
+            'error_subtype': 'invalid_rapt',
+            'unexpected': 'private-response-body',
+          }),
+          400,
+        ),
+      );
+      addTearDown(transport.close);
+      final service = GoogleAuthService(store, httpClient: transport);
+      await service.initialize(clientId: 'client', clientSecret: secret);
+      await LoggerService.init(logsDirectory: directory.path);
+      final lines = <String>[];
+      final result = await runZoned(
+        service.signInSilently,
+        zoneSpecification: ZoneSpecification(
+          print: (_, _, _, line) => lines.add(line),
+        ),
+      );
+      expect(result.isError(), isTrue);
+      // LoggerService queues file writes; wait for this specific record.
+      var fileOutput = '';
+      for (var attempt = 0; attempt < 100; attempt++) {
+        final files = await directory
+            .list()
+            .where((f) => f.path.endsWith('.log'))
+            .toList();
+        fileOutput = (await Future.wait(
+          files.map((f) => File(f.path).readAsString()),
+        )).join('\n');
+        if (fileOutput.contains('invalid_rapt')) break;
+        await Future<void>.delayed(const Duration(milliseconds: 20));
+      }
+      for (final output in [lines.join('\n'), fileOutput]) {
+        expect(output, contains('"http_status":400'));
+        expect(output, contains('invalid_grant'));
+        expect(output, contains('invalid_rapt'));
+        expect(output, contains('Token has been expired or revoked.'));
+        for (final value in [
+          access,
+          refresh,
+          secret,
+          Uri.encodeComponent(secret),
+          'other-private-token',
+          'private-response-body',
+        ]) {
+          expect(output.contains(value), isFalse);
+        }
+      }
+    },
+  );
 
   test('401 forces renewal even before recorded expiration', () async {
     saved['expirationDate'] = DateTime.now()
