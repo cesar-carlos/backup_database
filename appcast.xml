@@ -5,6 +5,19 @@
     <link>https://github.com/cesar-carlos/backup_database/releases</link>
     <description>Backup Database updates feed</description>
     <item>
+      <title>Version 3.6.22</title>
+      <pubDate>Sat, 12 Dec 2026 13:51:20 +0000</pubDate>
+      <description>## Melhorias e correções
+- O agendador só limpa backups antigos nos destinos que confirmaram o recebimento do novo backup.
+- O histórico e as notificações passam a refletir o resultado da entrega, inclusive em caso de cancelamento ou falha.
+- O Google Drive diferencia falhas temporárias de erros de autorização. Os diagnósticos de renovação protegem tokens e segredos.
+- As transferências remotas verificam a cópia antes de disponibilizá-la e aguardam a gravação de metadados para evitar conflitos de arquivo no Windows.
+
+## Instalação no Windows
+Baixe o instalador e confira o SHA-256 pelo arquivo anexo. Se a autorização do Google tiver sido revogada ou expirada, reconecte a conta no destino e confirme a entrega do próximo backup.</description>
+      <enclosure url="https://github.com/cesar-carlos/backup_database/releases/download/v3.6.22/BackupDatabase-Setup-3.6.22.exe" sparkle:version="3.6.22" sparkle:os="windows" length="44557807" type="application/octet-stream" sha256="43955ca9c76a6e54cc9ac50c5112697d73f02a6a4f09c4093c493a37f89e763b" />
+    </item>
+    <item>
       <title>Version 3.6.21</title>
       <pubDate>Mon, 07 Dec 2026 20:12:41 +0000</pubDate>
       <description>Esta versão melhora o diagnóstico de falhas na renovação da autorização do Google Drive.
@@ -907,22 +920,6 @@ O workflow `update-appcast.yml` rodará automaticamente após esta release ser p
       <pubDate>Mon, 25 May 2026 13:26:26 +0000</pubDate>
       <description>Release 3.2.1 com endurecimento do contrato de instancia unica global por computador.\n\nDestaques:\n- Mutex global compartilhado entre UI, Windows Service e execucoes agendadas.\n- Delegacao IPC para execucoes --schedule-id duplicadas, com canRunSchedule no PONG v1.\n- Timeouts configuraveis para conexao IPC e execucao delegada.\n- Logs estruturados para auditoria de lock, duplicatas, delegacao e exit codes.\n- Ajustes de instalador/autostart/NSSM para evitar entradas concorrentes.\n\nArtefatos:\n- BackupDatabase-Setup-3.2.1.exe\n- BackupDatabase-Setup-3.2.1.exe.sha256</description>
       <enclosure url="https://github.com/cesar-carlos/backup_database/releases/download/v3.2.1/BackupDatabase-Setup-3.2.1.exe" sparkle:version="3.2.1" sparkle:os="windows" length="38336104" type="application/octet-stream" sha256="c6e25ec84c6f4ead5c1bddf463a35495a8e83c86ca866a4fe16544a0717f402e" />
-    </item>
-    <item>
-      <title>Version 3.2.0</title>
-      <pubDate>Fri, 22 May 2026 21:04:25 +0000</pubDate>
-      <description>## Backup Database 3.2.0
-
-### Destaques
-- FTP mais robusto para backups grandes, com validacao por tamanho remoto e sidecar SHA-256.
-- Limpeza de temporarios orfaos de uploads com falha apos 24h.
-- Ajustes FTPS, cancelamento real de uploads e melhor tratamento de timeout.
-- Melhorias no instalador, auto-update, UI, bootstrap e execucao remota.
-
-### Artefatos
-- BackupDatabase-Setup-3.2.0.exe
-- BackupDatabase-Setup-3.2.0.exe.sha256</description>
-      <enclosure url="https://github.com/cesar-carlos/backup_database/releases/download/v3.2.0/BackupDatabase-Setup-3.2.0.exe" sparkle:version="3.2.0" sparkle:os="windows" length="38249065" type="application/octet-stream" sha256="099d07f3b2c6cd74e07c95d509d3286099fbd9116cda7f0f4125efa6f4f23433" />
     </item>
   </channel>
 </rss>
