@@ -1,6 +1,7 @@
 import 'package:backup_database/core/constants/log_step_constants.dart';
 import 'package:backup_database/domain/entities/backup_history.dart';
 import 'package:backup_database/domain/entities/backup_log.dart';
+import 'package:backup_database/domain/entities/backup_metrics.dart';
 import 'package:backup_database/infrastructure/datasources/local/database.dart';
 import 'package:backup_database/infrastructure/repositories/backup_history_repository.dart';
 import 'package:backup_database/infrastructure/repositories/backup_log_repository.dart';
@@ -116,6 +117,42 @@ void main() {
   });
 
   group('BackupHistoryRepository.reconcileStaleRunning', () {
+    test('should preserve recent upload progress and reject late writes after completion', () async {
+      final initial = BackupHistory(
+        databaseName: 'db',
+        databaseType: 'sqlServer',
+        backupPath: '',
+        fileSize: 0,
+        status: BackupStatus.running,
+        startedAt: DateTime.now().subtract(const Duration(days: 2)),
+      );
+      (await repository.create(initial)).getOrThrow();
+      final generated = initial.copyWith(
+        backupPath: '/tmp/generated.bak',
+        fileSize: 1024,
+        lastProgressAt: DateTime.now(),
+        metrics: BackupMetrics.fromJson('{}')!.copyWith(preserveOriginal: true),
+      );
+      (await repository.update(generated)).getOrThrow();
+      final result = await repository.reconcileStaleRunning(
+        maxAge: const Duration(days: 1),
+      );
+      expect(result.getOrThrow(), 0);
+      final stored = (await repository.getById(initial.id)).getOrThrow();
+      expect(stored.status, BackupStatus.running);
+      expect(stored.finishedAt, isNull);
+      expect(stored.backupPath, generated.backupPath);
+      expect(stored.fileSize, 1024);
+      expect(stored.metrics?.preserveOriginal, isTrue);
+      (await repository.updateIfRunning(
+        stored.copyWith(status: BackupStatus.error),
+      )).getOrThrow();
+      expect((await repository.update(initial)).isError(), isTrue);
+      final terminal = (await repository.getById(initial.id)).getOrThrow();
+      expect(terminal.status, BackupStatus.error);
+      expect(terminal.backupPath, generated.backupPath);
+    });
+
     test(
       'NÃO sobrescreve histórico que já saiu de running (success), '
       'mesmo após cutoff',

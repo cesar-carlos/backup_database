@@ -558,6 +558,9 @@ class SchedulerService
       schedule: schedule,
       outputDirectory: outputDirectory,
       notifyOnComplete: !isRemoteCommand,
+      scheduledOrigin: isRemoteCommand
+          ? ExecutionOrigin.remoteCommand
+          : ExecutionOrigin.local,
     );
 
     if (backupResult.isError()) {
@@ -647,7 +650,7 @@ class SchedulerService
 
       final uploadErrors = <String>[];
       final uploadDetails = <String>[];
-      var hasCriticalUploadError = false;
+      final confirmedDestinations = <BackupDestination>[];
 
       final canceledBeforeUpload = await _failIfCancellationRequested(
         schedule: schedule,
@@ -714,33 +717,47 @@ class SchedulerService
         uploadDuration.inMilliseconds.toDouble(),
       );
 
-      _safeUpdateProgress(
-        step: 'Enviando para destino',
-        message: 'Upload para destinos concluído.',
-        progress: 0.95,
+      final cancelled = await _failIfCancellationRequested(
+        schedule: schedule,
+        backupHistory: backupHistory,
       );
+      if (cancelled != null) return rd.Failure(cancelled.exceptionOrNull()!);
 
-      for (var index = 0; index < sendResults.length; index++) {
-        final destination = destinations[index];
-        final sendResult = sendResults[index];
-        sendResult.fold((_) {}, (failure) {
-          _metricsCollector?.incrementCounter(
-            ObservabilityMetrics.destinationUploadFailureTotal,
+      // Se faltar ou sobrar um resultado, a associação por índice é incerta.
+      if (sendResults.length != destinations.length) {
+        final mismatch =
+            'Resultados de envio inconsistentes '
+            '(${sendResults.length} para ${destinations.length} destinos). '
+            'Não foi possível confirmar os envios.';
+        uploadErrors.add(mismatch);
+        uploadDetails.add(mismatch);
+      } else {
+        for (var index = 0; index < sendResults.length; index++) {
+          final destination = destinations[index];
+          final sendResult = sendResults[index];
+          sendResult.fold(
+            (_) {
+              confirmedDestinations.add(destination);
+            },
+            (failure) {
+              _metricsCollector?.incrementCounter(
+                ObservabilityMetrics.destinationUploadFailureTotal,
+              );
+              final errorMessage =
+                  'Falha ao enviar para ${destination.name}: '
+                  '${_failureMessage(failure)}';
+              uploadErrors.add(errorMessage);
+              uploadDetails.add(
+                'Destino: ${destination.name} (${destination.id})\n'
+                '${failureDiagnostics(failure)}',
+              );
+              LoggerService.error(errorMessage, failure);
+            },
           );
-          final errorMessage =
-              'Falha ao enviar para ${destination.name}: '
-              '${_failureMessage(failure)}';
-          uploadErrors.add(errorMessage);
-          uploadDetails.add(
-            'Destino: ${destination.name} (${destination.id})\n'
-            '${failureDiagnostics(failure)}',
-          );
-          LoggerService.error(errorMessage, failure);
-          hasCriticalUploadError = true;
-        });
+        }
       }
 
-      if (hasCriticalUploadError) {
+      if (uploadErrors.isNotEmpty) {
         final errorMessage = uploadErrors.join('\n');
         final finishedAt = DateTime.now();
         final failedHistory = backupHistory.copyWith(
@@ -767,27 +784,7 @@ class SchedulerService
           (e) => LoggerService.warning('Erro ao atualizar histórico e log: $e'),
         );
 
-        final notifyResult = await _notificationService.notifyBackupComplete(
-          failedHistory,
-        );
-        notifyResult.fold(
-          (sent) {
-            if (sent) {
-              LoggerService.info('Notificação de erro enviada por email');
-            } else {
-              LoggerService.warning(
-                'Notificação de erro não foi enviada '
-                '(email desabilitado ou configuração inválida)',
-              );
-            }
-          },
-          (failure) {
-            LoggerService.error(
-              'Erro ao enviar notificação por email',
-              failure,
-            );
-          },
-        );
+        await _notifyScheduledResult(failedHistory);
 
         final failure = BackupFailure(
           message: 'Falha ao enviar backup para destinos:\n$errorMessage',
@@ -799,27 +796,24 @@ class SchedulerService
         );
 
         _safeFailBackup(errorMessage);
-        await _cleanOldBackupsForContext(context);
+        LoggerService.info(
+          'Retenção adiada em ${destinations.length - confirmedDestinations.length} '
+          'destino(s) sem envio confirmado. Execução: ${backupHistory.id}',
+        );
+        await _cleanOldBackupsForContext(
+          context,
+          confirmedDestinations: confirmedDestinations,
+        );
         return rd.Failure(failure);
       }
 
-      if (uploadErrors.isNotEmpty) {
-        final warningMessage =
-            'O backup foi concluído, mas houve avisos:\n\n'
-            '${uploadErrors.join('\n')}';
-
-        await _notificationService.sendWarning(
-          databaseName: schedule.name,
-          message: warningMessage,
-        );
-      }
-
       if (hasDestinations) {
-        LoggerService.info(
-          'Uploads para destinos concluídos, enviando notificação por e-mail',
+        _safeUpdateProgress(
+          step: 'Enviando para destino',
+          message: 'Upload para destinos concluído.',
+          progress: 0.95,
         );
       }
-      await _notificationService.notifyBackupComplete(backupHistory);
     } else {
       uploadDuration = Duration.zero;
       LoggerService.info(
@@ -831,12 +825,28 @@ class SchedulerService
     return rd.Success(uploadDuration);
   }
 
+  Future<void> _notifyScheduledResult(BackupHistory history) async {
+    try {
+      final result = await _notificationService.notifyBackupComplete(history);
+      result.fold(
+        (sent) => LoggerService.info(
+          'Notificação de backup ${sent ? "enviada" : "ignorada"} '
+          '(execução ${history.id})',
+        ),
+        (_) =>
+            LoggerService.warning('Falha ao notificar execução ${history.id}'),
+      );
+    } on Object {
+      LoggerService.warning('Exceção ao notificar execução ${history.id}');
+    }
+  }
+
   Future<rd.Result<void>> _finalizeScheduledBackup({
     required _ScheduledBackupContext context,
     required Duration uploadDuration,
   }) async {
     final schedule = context.schedule;
-    final backupHistory = context.backupHistory;
+    var backupHistory = context.backupHistory;
     final tempBackupPath = context.tempBackupPath;
     final isRemoteCommand = context.isRemoteCommand;
     final effectiveRunId = context.effectiveRunId;
@@ -844,39 +854,74 @@ class SchedulerService
     // Copiar para staging ANTES de deletar o arquivo temporário
     // para que o cliente possa baixar o arquivo
     String? stagingRelativePath;
-    if (_transferStagingService != null) {
-      LoggerService.info(
-        'Copiando backup para staging: ${backupHistory.backupPath} '
-        '(scheduleId: ${schedule.id}, '
-        'remoteKey: ${isRemoteCommand ? effectiveRunId : "legado=scheduleId"})',
-      );
-      stagingRelativePath = await _transferStagingService.copyToStaging(
+    try {
+      stagingRelativePath = await _transferStagingService?.copyToStaging(
         backupHistory.backupPath,
         schedule.id,
         remoteFolderKey: isRemoteCommand ? effectiveRunId : null,
       );
-
-      if (stagingRelativePath != null) {
-        LoggerService.info(
-          'Backup copiado para staging com sucesso: $stagingRelativePath',
-        );
-      } else {
-        LoggerService.warning(
-          'Falha ao copiar backup para staging (copyToStaging retornou null)',
-        );
-      }
-    } else {
+    } on Object catch (error) {
       LoggerService.warning(
-        'TransferStagingService não está disponível. Cliente não poderá baixar o arquivo.',
+        'Erro ao preparar transferência (${error.runtimeType}, execução $effectiveRunId)',
       );
     }
 
-    // Apaga o arquivo/diretório temporário SOMENTE quando o backup
-    // terminou com sucesso (chegamos aqui sem ter retornado por
-    // upload-error). Antes, o cleanup acontecia incondicionalmente,
-    // o que resultava em perda de dados quando o upload falhava: o
-    // único exemplar do backup era apagado da pasta local.
-    await _deleteTempBackupArtifact(tempBackupPath);
+    final cancelled = await _failIfCancellationRequested(
+      schedule: schedule,
+      backupHistory: backupHistory,
+    );
+    if (cancelled != null) return cancelled;
+    if (stagingRelativePath == null || stagingRelativePath.trim().isEmpty) {
+      stagingRelativePath = null;
+      if (isRemoteCommand) {
+        const message =
+            'Não foi possível disponibilizar o backup para download. '
+            'O arquivo original foi mantido no servidor.';
+        return _failScheduledBackupAfterArtifactError(
+          backupHistory: backupHistory,
+          errorMessage: message,
+          logStep: LogStepConstants.stagingFailed,
+          failure: const BackupFailure(
+            message: message,
+            code: FailureCodes.uploadFailed,
+          ),
+        );
+      }
+      LoggerService.warning(
+        'Cópia auxiliar indisponível para download (execução $effectiveRunId)',
+      );
+    }
+    final finishedAt = DateTime.now();
+    backupHistory = backupHistory.copyWith(
+      finishedAt: finishedAt,
+      durationSeconds: finishedAt.difference(backupHistory.startedAt).inSeconds,
+    );
+    final completed = await _backupHistoryRepository.recordCompletedBackup(
+      backupHistory,
+    );
+    if (completed.isError()) {
+      const message =
+          'Falha ao registrar a conclusão do backup. Arquivo preservado.';
+      LoggerService.error(message, completed.exceptionOrNull());
+      return _failScheduledBackupAfterArtifactError(
+        backupHistory: backupHistory,
+        errorMessage: message,
+        logStep: LogStepConstants.backupError,
+        failure: BackupFailure(
+          message: message,
+          code: FailureCodes.databaseError,
+          originalError: completed.exceptionOrNull(),
+        ),
+      );
+    }
+    if (!isRemoteCommand) {
+      await _notifyScheduledResult(backupHistory);
+    }
+
+    // O staging expira. Sem destino local configurado, preserve o original.
+    if (context.destinations.isNotEmpty || isRemoteCommand) {
+      await _deleteTempBackupArtifact(tempBackupPath);
+    }
 
     final now = DateTime.now();
     final scheduleWithLastRun = schedule.copyWith(lastRunAt: now);
@@ -891,7 +936,10 @@ class SchedulerService
       '(baseado em lastRunAt: $now, tipo: ${schedule.scheduleType})',
     );
 
-    final cleanupDuration = await _cleanOldBackupsForContext(context);
+    final cleanupDuration = await _cleanOldBackupsForContext(
+      context,
+      confirmedDestinations: context.destinations,
+    );
 
     final updatedMetrics = _mergeUploadAndCleanupMetrics(
       backupHistory.metrics,
@@ -925,33 +973,13 @@ class SchedulerService
     );
 
     try {
-      // Usar stagingRelativePath se disponível, senão usa backupPath original
-      final pathToSend = stagingRelativePath ?? backupHistory.backupPath;
-
-      // Estes logs eram nível `info` antes, poluindo a saída de
-      // produção com diagnóstico de uma issue específica de
-      // backupPath vazio. Reduzimos para `debug` mantendo o conteúdo.
-      LoggerService.debug('===== COMPLETANDO BACKUP =====');
-      LoggerService.debug('stagingRelativePath: $stagingRelativePath');
-      LoggerService.debug(
-        'backupHistory.backupPath: ${backupHistory.backupPath}',
-      );
-      LoggerService.debug('pathToSend: $pathToSend');
-
-      if (stagingRelativePath == null) {
-        LoggerService.warning(
-          'stagingRelativePath é null, usando backupPath original: '
-          '$pathToSend',
-        );
-      }
-
+      // Não anuncie o caminho temporário de um arquivo já excluído.
+      final pathToSend =
+          stagingRelativePath ??
+          (context.destinations.isEmpty ? backupHistory.backupPath : null);
       _progressNotifier.completeBackup(
         message: 'Backup concluído com sucesso!',
         backupPath: pathToSend,
-      );
-
-      LoggerService.debug(
-        'completeBackup chamado com backupPath: "$pathToSend"',
       );
     } on Object catch (e, s) {
       LoggerService.warning(
@@ -1027,13 +1055,16 @@ class SchedulerService
   }
 
   Future<Duration> _cleanOldBackupsForContext(
-    _ScheduledBackupContext context,
-  ) async {
-    if (context.isRemoteCommand) return Duration.zero;
+    _ScheduledBackupContext context, {
+    required List<BackupDestination> confirmedDestinations,
+  }) async {
+    if (context.isRemoteCommand || confirmedDestinations.isEmpty) {
+      return Duration.zero;
+    }
 
     final cleanupStopwatch = Stopwatch()..start();
     final cleanupResult = await _cleanupService.cleanOldBackups(
-      destinations: context.destinations,
+      destinations: confirmedDestinations,
       backupHistoryId: context.backupHistory.id,
       schedule: context.schedule,
     );

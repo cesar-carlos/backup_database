@@ -149,13 +149,13 @@ class RealDiagnosticsProvider implements DiagnosticsProvider {
     String runId,
   ) async {
     try {
-      if (runId.isEmpty) {
+      final perRunDir = await stagingDirectory(_stagingBase, runId);
+      if (perRunDir == null) {
         return DiagnosticsOutcome<ArtifactMetadataData>.notFound();
       }
 
       // PR-4: [TransferStagingService] grava `remote/<runId>/...` em
       // execucoes `remoteCommand` (pasta unica por execucao).
-      final perRunDir = Directory(p.join(_stagingBase, 'remote', runId));
       if (await perRunDir.exists()) {
         final newest = await RemoteStagingArtifactTtl.newestFileInTree(
           perRunDir,
@@ -170,8 +170,8 @@ class RealDiagnosticsProvider implements DiagnosticsProvider {
       if (scheduleId == null) {
         return DiagnosticsOutcome<ArtifactMetadataData>.notFound();
       }
-      final scheduleDir = Directory(p.join(_stagingBase, 'remote', scheduleId));
-      if (!await scheduleDir.exists()) {
+      final scheduleDir = await stagingDirectory(_stagingBase, scheduleId);
+      if (scheduleDir == null || !await scheduleDir.exists()) {
         return DiagnosticsOutcome<ArtifactMetadataData>.notFound();
       }
 
@@ -200,15 +200,18 @@ class RealDiagnosticsProvider implements DiagnosticsProvider {
     String runId,
   ) async {
     try {
-      if (runId.isEmpty) {
+      final perRunDir = await stagingDirectory(_stagingBase, runId);
+      if (perRunDir == null) {
         return DiagnosticsOutcome<CleanupStagingData>.found(
-          const CleanupStagingData(cleaned: false, message: 'runId vazio'),
+          const CleanupStagingData(
+            cleaned: false,
+            message: 'Pasta de transferência inválida',
+          ),
         );
       }
 
       // PR-4: remove `remote/<runId>/` (chave = runId completo, mesmo quando
       // nao bate o parsing legacy `<schedule>_<uuid>`).
-      final perRunDir = Directory(p.join(_stagingBase, 'remote', runId));
       if (await perRunDir.exists()) {
         return _cleanupOneStagingDir(perRunDir);
       }
@@ -225,8 +228,8 @@ class RealDiagnosticsProvider implements DiagnosticsProvider {
           ),
         );
       }
-      final scheduleDir = Directory(p.join(_stagingBase, 'remote', scheduleId));
-      if (!await scheduleDir.exists()) {
+      final scheduleDir = await stagingDirectory(_stagingBase, scheduleId);
+      if (scheduleDir == null || !await scheduleDir.exists()) {
         // Nada a limpar nao e erro — cliente recebe cleaned=false +
         // message claro. Idempotency natural.
         return DiagnosticsOutcome<CleanupStagingData>.found(

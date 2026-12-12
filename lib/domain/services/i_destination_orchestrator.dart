@@ -36,7 +36,8 @@ abstract class IDestinationOrchestrator {
   ///   for chain-aware retention during cleanup
   /// - [onProgress]: Optional callback for upload progress (0.0 to 1.0)
   ///
-  /// Returns a list of results for each destination upload attempt.
+  /// Returns exactly one result per destination, in input order. Retention
+  /// relies on this order to identify confirmed uploads.
   Future<List<Result<void>>> uploadToAllDestinations({
     required String sourceFilePath,
     required List<BackupDestination> destinations,

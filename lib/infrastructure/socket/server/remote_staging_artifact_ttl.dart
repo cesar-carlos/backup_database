@@ -42,10 +42,8 @@ class RemoteStagingArtifactTtl {
     String stagingBase,
     String runId,
   ) async {
-    if (runId.isEmpty) {
-      return null;
-    }
-    final perRunDir = Directory(p.join(stagingBase, 'remote', runId));
+    final perRunDir = await stagingDirectory(stagingBase, runId);
+    if (perRunDir == null) return null;
     if (await perRunDir.exists()) {
       final newest = await newestFileInTree(perRunDir);
       if (newest != null) {
@@ -56,8 +54,8 @@ class RemoteStagingArtifactTtl {
     if (scheduleId == null) {
       return null;
     }
-    final scheduleDir = Directory(p.join(stagingBase, 'remote', scheduleId));
-    if (!await scheduleDir.exists()) {
+    final scheduleDir = await stagingDirectory(stagingBase, scheduleId);
+    if (scheduleDir == null || !await scheduleDir.exists()) {
       return null;
     }
     final newest = await newestFileInTree(scheduleDir);
@@ -101,6 +99,27 @@ class RemoteStagingArtifactTtl {
     }
     return newest;
   }
+}
+
+/// Aceita apenas uma pasta diretamente sob remote, sem links ou junções.
+Future<Directory?> stagingDirectory(String base, String key) async {
+  if (key.trim().isEmpty ||
+      key != key.trim() ||
+      key.endsWith('.') ||
+      RegExp(r'[\\/:\x00-\x1F]').hasMatch(key)) {
+    return null;
+  }
+  final remote = Directory(p.join(base, 'remote'));
+  final folder = Directory(p.join(remote.path, key));
+  for (final dir in [remote, folder]) {
+    final type = await FileSystemEntity.type(dir.path, followLinks: false);
+    if (type == FileSystemEntityType.notFound) continue;
+    if (type != FileSystemEntityType.directory) return null;
+    final resolved = await dir.resolveSymbolicLinks();
+    final parent = await dir.parent.resolveSymbolicLinks();
+    if (!p.equals(resolved, p.join(parent, p.basename(dir.path)))) return null;
+  }
+  return folder;
 }
 
 bool isPathUnderRemoteStaging(String allowedBase, String absoluteResolved) {

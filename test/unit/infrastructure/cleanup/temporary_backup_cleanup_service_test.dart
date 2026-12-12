@@ -2,6 +2,7 @@ import 'dart:io';
 
 import 'package:backup_database/domain/entities/backup_history.dart';
 import 'package:backup_database/domain/entities/backup_log.dart';
+import 'package:backup_database/domain/entities/backup_metrics.dart';
 import 'package:backup_database/domain/repositories/i_backup_history_repository.dart';
 import 'package:backup_database/infrastructure/cleanup/temporary_backup_cleanup_service.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -43,6 +44,41 @@ void main() {
       errorMessage: errorMessage,
     );
   }
+
+  test('should preserve a local original even when older records reference its parent or file', () async {
+    final now = DateTime.now().add(const Duration(days: 3));
+    final old = now.subtract(const Duration(days: 2));
+    final folder = await Directory(p.join(tempDir.path, 'archive')).create();
+    final original = await File(p.join(folder.path, 'backup.bak'))
+        .writeAsString('keep');
+    final orphan = await File(p.join(tempDir.path, 'orphan.bak'))
+        .writeAsString('expired');
+    final repo = _FakeBackupHistoryRepository([
+      for (final path in [folder.path, original.path, orphan.path])
+        history(
+          id: path,
+          path: path,
+          status: BackupStatus.error,
+          startedAt: old,
+        ),
+      history(
+        id: 'original',
+        path: original.path,
+        status: BackupStatus.success,
+        startedAt: old,
+      ).copyWith(metrics: BackupMetrics.fromJson('{"preserveOriginal":true}')),
+    ]);
+    final service = TemporaryBackupCleanupService(
+      backupHistoryRepository: repo,
+      temporaryRoots: () async => [tempDir.path],
+      isBackupActive: () => false,
+      clock: () => now,
+    );
+    final result = await service.cleanupOrphanedFailedUploads();
+    expect(result.deletedCount, 1);
+    expect(await original.readAsString(), 'keep');
+    expect(await orphan.exists(), isFalse);
+  });
 
   test('removes old failed upload artifact and reports bytes', () async {
     final now = DateTime(2026, 5, 22, 12);

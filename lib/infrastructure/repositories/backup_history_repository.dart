@@ -77,6 +77,18 @@ class BackupHistoryRepository implements IBackupHistoryRepository {
     return RepositoryGuard.run(
       errorMessage: 'Erro ao atualizar histórico',
       action: () async {
+        // Uma gravação de progresso não pode reabrir uma execução encerrada.
+        if (history.status == BackupStatus.running) {
+          final rows = await _database.backupHistoryDao.updateHistoryIfRunning(
+            _toCompanion(history),
+          );
+          if (rows == 0) {
+            throw const ValidationFailure(
+              message: 'Histórico ausente ou execução já encerrada.',
+            );
+          }
+          return history;
+        }
         // Valida a transição de estado antes de gravar para evitar regressões
         // (ex.: success → running) que tornariam o histórico inconsistente.
         // A validação é melhor-esforço: se o registro não existir ainda no
@@ -286,27 +298,16 @@ class BackupHistoryRepository implements IBackupHistoryRepository {
       errorMessage: 'Erro ao reconciliar históricos running antigos',
       action: () async {
         final cutoff = DateTime.now().subtract(maxAge);
-        final rows = await _database.backupHistoryDao.getRunningStartedBefore(
-          cutoff,
-        );
-        if (rows.isEmpty) return 0;
-
         const message =
             'Backup interrompido: processo encerrado durante a execução '
             '(recuperação ao iniciar o agendador).';
 
-        // Envolve todos os updates em uma transação para garantir
-        // atomicidade (`reconcileStaleRunning` não pode deixar parte dos
-        // jobs zumbis em estado intermediário se o app cair no meio).
-        //
-        // **Importante**: usa `updateHistoryIfRunning` (write com guard
-        // `status = running`) em vez de `updateHistory` (replace
-        // incondicional). Sem o guard, um job que terminou com sucesso
-        // entre `getRunningStartedBefore` (linha 274) e este UPDATE
-        // seria sobrescrito para `error`, gerando falso negativo no
-        // histórico do usuário.
+        // Leia e atualize na mesma transação para preservar progresso recente.
         var updated = 0;
         await _database.transaction(() async {
+          final rows = await _database.backupHistoryDao.getRunningStartedBefore(
+            cutoff,
+          );
           for (final row in rows) {
             final entity = _toEntity(row);
             final finishedAt = DateTime.now();

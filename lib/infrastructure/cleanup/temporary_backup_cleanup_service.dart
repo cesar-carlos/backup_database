@@ -30,8 +30,7 @@ class TemporaryBackupCleanupService implements ITemporaryBackupCleanupService {
     if (_isBackupActive()) {
       return const TemporaryBackupCleanupResult(deletedCount: 0, bytesFreed: 0);
     }
-    // Upload starts after the database backup has already been marked success.
-    // A crash can therefore leave any status, not just an upload error.
+    // Include legacy histories, which could reach success before upload.
     final historiesResult = await _backupHistoryRepository.getAll();
     if (historiesResult.isError()) {
       LoggerService.warning(
@@ -46,9 +45,10 @@ class TemporaryBackupCleanupService implements ITemporaryBackupCleanupService {
 
     final cutoff = _clock().subtract(maxAge);
     final histories = historiesResult.getOrThrow();
-    final recentPaths = histories
+    final protectedPaths = histories
         .where(
           (history) =>
+              (history.metrics?.preserveOriginal ?? false) ||
               (history.finishedAt ?? history.startedAt).isAfter(cutoff) ||
               (history.lastProgressAt?.isAfter(cutoff) ?? false),
         )
@@ -78,6 +78,7 @@ class TemporaryBackupCleanupService implements ITemporaryBackupCleanupService {
     var bytesFreed = 0;
 
     for (final history in histories) {
+      if (history.metrics?.preserveOriginal ?? false) continue;
       final referenceTime = history.finishedAt ?? history.startedAt;
       if (referenceTime.isAfter(cutoff)) continue;
       if (history.lastProgressAt?.isAfter(cutoff) ?? false) continue;
@@ -87,7 +88,7 @@ class TemporaryBackupCleanupService implements ITemporaryBackupCleanupService {
 
       final normalized = p.normalize(p.absolute(path));
       if (_isUnsafeDeletionTarget(normalized) ||
-          recentPaths.any(
+          protectedPaths.any(
             (path) =>
                 p.equals(path, normalized) ||
                 p.isWithin(normalized, path) ||

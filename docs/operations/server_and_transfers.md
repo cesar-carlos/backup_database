@@ -18,8 +18,11 @@ temporarios e transportes simulados; nao substituem homologacao na maquina insta
 ## Temporarios e retencao
 
 A limpeza do servidor consulta historicos em todos os estados, pois uma quebra
-durante o envio pode deixar o backup marcado como concluido. A idade padrao e
-24 horas. Referencias recentes e backups ativos impedem a exclusao.
+durante o envio em versões antigas podia deixar o backup marcado como concluído.
+O prazo padrão para temporários é de 24 horas, inclusive após falha de envio.
+Se precisar recuperar um arquivo de uma execução com erro, copie-o para
+fora da pasta temporária antes desse prazo. Referências recentes e backups
+ativos impedem a exclusão.
 
 A limpeza protege raizes configuradas, diretorios por tipo, destinos locais,
 links e caminhos fora das pastas temporarias. Ela revalida idade e atividade
@@ -66,7 +69,73 @@ Se a integridade de um arquivo final existente ficar inconclusiva, a tentativa
 para sem autorizar sua substituicao. A proxima tentativa abre nova conexao e
 consulta novamente o tamanho remoto antes de escolher o offset de retomada.
 
+## Limpeza após o envio
+
+Em execuções locais, o histórico permanece em andamento durante o envio.
+Antes de enviar, o serviço grava o caminho, o tamanho e a hora de progresso
+do arquivo gerado. Na inicialização, a recuperação considera tanto a hora
+de início quanto a do último progresso para identificar execuções paradas.
+O aviso de sucesso só é enviado depois de confirmar os destinos e gravar
+o resultado. Uma falha de notificação não altera o resultado do backup.
+Se houver cancelamento durante o envio, o original é preservado e a limpeza
+é ignorada. Um arquivo já recebido pelo destino pode permanecer lá.
+
+Em agendamentos locais sem destinos, o original permanece na pasta de backup
+mesmo quando há uma cópia temporária para transferência. Monitore o espaço
+nessa pasta, pois a retenção dos destinos não se aplica a ela. A proteção
+contra limpeza periódica é gravada nas métricas da execução
+(`preserveOriginal`). Históricos antigos sem essa indicação mantêm a
+política anterior.
+
+O agendador só aplica a retenção nos destinos que confirmaram o envio.
+Se a cópia local funcionar e o Drive falhar, a execução registra erro e
+apenas o destino local passa pela limpeza. Se o prazo global expirar ou
+a quantidade de resultados divergir da quantidade de destinos, a limpeza
+fica adiada para todos. Confira o espaço disponível se as falhas persistirem.
+
+## Disponibilidade para download
+
+Em um comando remoto, o servidor só registra sucesso depois de preparar o
+arquivo para download. Se a transferência falhar, a etapa `staging_failed`
+fica no histórico e o original permanece sujeito à limpeza de temporários.
+Em uma execução local, a falta da cópia auxiliar não invalida o envio
+confirmado ao destino.
+
+A preparação usa uma pasta de trabalho separada. O serviço confere tamanho
+e data de modificação da origem antes de publicar a cópia. O prazo de
+download conta a partir da cópia. Mantenha espaço para a nova cópia e a
+anterior durante a substituição. Se o serviço for interrompido durante a
+operação, verifique as pastas `.staging-*` antes de liberar espaço.
+
+O cliente aguarda as gravações de retomada antes de remover o arquivo
+`.part.meta.json`. Se o Windows bloquear a exclusão após a validação e
+a gravação do backup, o cliente registra um aviso e mantém o download
+concluído. A próxima solicitação sem arquivo parcial tenta remover os
+metadados restantes.
+
 ## Google Drive
+
+### Falha ao renovar o acesso
+
+Uma rejeição `invalid_grant` interrompe as tentativas automáticas desse
+envio. Falhas temporárias na renovação (HTTP 408, 429 e 5xx, além de
+falhas de transporte) permitem novas tentativas dentro dos limites do
+agendador. Procure por `Google OAuth: falha na renovação de acesso`
+nos arquivos `app_*.log` do servidor no horário da falha. Confira o código
+HTTP e o campo `error_subtype`, se presente. Não envie credenciais nem
+respostas OAuth completas ao suporte.
+
+Se a falha ocorrer cerca de sete dias após a autorização, confira o projeto
+do cliente usado pelo servidor em **Google Auth Platform → Audience**.
+Para um app externo em **Testing** com o escopo `drive.file`, o Google
+[limita a validade do token de renovação a sete dias](https://developers.google.com/identity/protocols/oauth2#expiration).
+O código `invalid_grant` também pode ocorrer por outros motivos. Compare
+a data da autorização da mesma conta com a falha antes de concluir a causa.
+
+Após revisar a configuração, faça login novamente no destino, teste a
+conexão e confira se o próximo backup chegou à pasta esperada.
+
+### Envio de arquivos
 
 Arquivos acima de 5 MiB usam upload resumavel em blocos de 1 MiB. Um ID gerado
 antes do envio e reutilizado nas tentativas da mesma chamada; uma resposta

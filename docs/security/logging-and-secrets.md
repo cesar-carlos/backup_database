@@ -34,6 +34,11 @@ Cada campo e limitado a 512 caracteres apos a filtragem e caracteres de
 controle sao removidos. Esses registros ajudam a distinguir causas como
 `invalid_grant` e `invalid_rapt`, mas a resposta do Google pode ser generica.
 
+Na autenticação Google, exceções de transporte e de leitura da resposta
+podem incluir a URL ou trechos do corpo recebido. O serviço registra uma
+mensagem predefinida e o tipo da exceção. O histórico recebe a mensagem
+e o código aplicável, sem a exceção original.
+
 A ocultacao usa nomes de campos e padroes conhecidos. Nao garante detectar
 todo segredo em texto livre, conteudo codificado ou formatos desconhecidos.
 Evite registrar corpos completos de autenticacao ou configuracoes, mesmo
