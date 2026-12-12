@@ -32,6 +32,15 @@ jobs:
         with:
           ref: ${{ inputs.ref || github.ref }}
 
+      - name: Ensure unzip is available for Flutter SDK extraction
+        shell: pwsh
+        run: |
+          if (-not (Get-Command unzip.exe -ErrorAction SilentlyContinue)) {
+            choco install unzip --no-progress -y
+            if ($LASTEXITCODE -ne 0) { throw "Falha ao instalar unzip" }
+          }
+          Get-Command unzip.exe -ErrorAction Stop
+
       - name: Setup Flutter
         uses: subosito/flutter-action@v2
         with:

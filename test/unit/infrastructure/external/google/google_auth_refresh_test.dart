@@ -2,7 +2,11 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:backup_database/core/errors/failure_codes.dart';
+import 'package:backup_database/core/errors/failure_diagnostics.dart';
+import 'package:backup_database/core/errors/google_drive_failure.dart';
 import 'package:backup_database/core/utils/logger_service.dart';
+import 'package:backup_database/core/utils/retry_utils.dart';
 import 'package:backup_database/core/utils/unit.dart';
 import 'package:backup_database/domain/services/i_secure_credential_service.dart';
 import 'package:backup_database/infrastructure/external/destinations/google_drive/google_drive_auth_client.dart';
@@ -393,6 +397,64 @@ void main() {
     },
   );
 
+  for (final statusCode in [408, 429, 503, 403]) {
+    test(
+      'should classify OAuth HTTP $statusCode for automatic retry',
+      () async {
+        final service = await create();
+        status = statusCode;
+        final result = await executeResultWithRetry<GoogleAuthResult>(
+          maxAttempts: 2,
+          initialDelay: const Duration(milliseconds: 100),
+          jitterFactor: 0,
+          operation: () async {
+            final response = await service.signInSilently();
+            status = 200;
+            return response;
+          },
+        );
+        final retry = statusCode != 403;
+        expect(requests, retry ? 2 : 1);
+        expect(result.isSuccess(), retry);
+        expect(saved['refreshToken'], 'refresh');
+      },
+    );
+  }
+
+  for (final scenario in ['malformed', 'transport', 'login']) {
+    test(
+      'should exclude raw $scenario errors from Google logs and history',
+      () async {
+        const privateValue = 'private-test-value-X72';
+        final transport = MockClient((_) async {
+          if (scenario == 'transport') throw http.ClientException(privateValue);
+          return http.Response('invalid $privateValue', 200);
+        });
+        addTearDown(transport.close);
+        final service = GoogleAuthService(
+          store,
+          httpClient: transport,
+          authorize: () async => throw StateError(privateValue),
+        );
+        await service.initialize(clientId: 'client');
+        final lines = <String>[];
+        final result = await runZoned(
+          () =>
+              scenario == 'login' ? service.signIn() : service.signInSilently(),
+          zoneSpecification: ZoneSpecification(
+            print: (_, _, _, line) => lines.add(line),
+          ),
+        );
+        final failure = result.exceptionOrNull()! as GoogleDriveFailure;
+        expect(failure.originalError, isNull);
+        expect(failureDiagnostics(failure), isNot(contains(privateValue)));
+        expect(lines.join('\n'), isNot(contains(privateValue)));
+        expect(isRetryableFailure(failure), scenario == 'transport');
+        expect(saved['refreshToken'], 'refresh');
+      },
+    );
+  }
+
   test('temporary failure preserves credentials and allows retry', () async {
     final service = await create();
     status = 503;
@@ -414,6 +476,11 @@ void main() {
     );
     expect(lines.join('\n'), contains('"http_status":400'));
     expect(lines.join('\n'), contains('"error":"invalid_grant"'));
+    final rejection = result.exceptionOrNull()! as GoogleDriveFailure;
+    expect(rejection.code, FailureCodes.googleReauthorizationRequired);
+    expect(isRetryableFailure(rejection), isFalse);
+    expect(result.exceptionOrNull().toString(), contains('invalid_grant'));
+    expect(result.exceptionOrNull().toString(), contains('modo de teste'));
     expect(
       result.exceptionOrNull().toString(),
       contains('Faça login novamente'),

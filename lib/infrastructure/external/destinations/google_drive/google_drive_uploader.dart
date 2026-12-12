@@ -356,7 +356,8 @@ class GoogleDriveUploader {
             return finishCancelled();
           }
           if (e is GoogleDriveFailure &&
-              e.code == FailureCodes.integrityValidationFailed) {
+              (e.code == FailureCodes.integrityValidationFailed ||
+                  e.code == FailureCodes.googleReauthorizationRequired)) {
             return rd.Failure(e);
           }
           if (e is drive.DetailedApiRequestError &&

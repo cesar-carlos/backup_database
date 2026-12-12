@@ -15,6 +15,7 @@ class LogStepConstants {
       'backup_directory_upload_not_supported';
   static const String backupCancelled = 'backup_cancelled';
   static const String uploadFailed = 'upload_failed';
+  static const String stagingFailed = 'staging_failed';
 
   static String cleanupError(String destinationId) =>
       'cleanup_error_$destinationId';

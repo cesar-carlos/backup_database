@@ -28,6 +28,6 @@ abstract class IBackupHistoryRepository {
   Future<rd.Result<BackupHistory>> getLastBySchedule(String scheduleId);
   Future<rd.Result<int>> deleteOlderThan(DateTime date);
 
-  /// Marks [BackupStatus.running] rows older than [maxAge] as error (startup recovery).
+  /// Marks running rows with neither a start nor progress within [maxAge] as failed.
   Future<rd.Result<int>> reconcileStaleRunning({required Duration maxAge});
 }

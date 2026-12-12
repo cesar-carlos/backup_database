@@ -156,6 +156,17 @@ void main() {
     scheduleRepository = _MockScheduleRepository();
     destinationRepository = _MockDestinationRepository();
     backupHistoryRepository = _MockBackupHistoryRepository();
+    when(
+      () => backupHistoryRepository.updateHistoryAndLogIfRunning(
+        history: any(named: 'history'),
+        logStep: LogStepConstants.backupSuccess,
+        logLevel: LogLevel.info,
+        logMessage: any(named: 'logMessage'),
+      ),
+    ).thenAnswer(
+      (call) async =>
+          rd.Success(call.namedArguments[#history] as BackupHistory),
+    );
     backupOrchestratorService = _MockBackupOrchestratorService();
     destinationOrchestrator = _MockDestinationOrchestrator();
     cleanupService = _MockBackupCleanupService();
@@ -249,6 +260,7 @@ void main() {
       () => backupOrchestratorService.executeBackup(
         schedule: any(named: 'schedule'),
         outputDirectory: any(named: 'outputDirectory'),
+        scheduledOrigin: ExecutionOrigin.local,
       ),
     ).thenAnswer((_) {
       entered.complete();
@@ -320,6 +332,7 @@ void main() {
         () => backupOrchestratorService.executeBackup(
           schedule: any(named: 'schedule'),
           outputDirectory: any(named: 'outputDirectory'),
+          scheduledOrigin: ExecutionOrigin.local,
         ),
       ).thenAnswer((_) => backupCompleter.future);
 
@@ -350,6 +363,7 @@ void main() {
           () => backupOrchestratorService.executeBackup(
             schedule: any(named: 'schedule'),
             outputDirectory: any(named: 'outputDirectory'),
+            scheduledOrigin: ExecutionOrigin.local,
           ),
         ).thenAnswer((_) => pending.future);
         final running = service.executeNow(scheduleId, runId: 'new-run');
@@ -388,6 +402,7 @@ void main() {
           () => backupOrchestratorService.executeBackup(
             schedule: any(named: 'schedule'),
             outputDirectory: any(named: 'outputDirectory'),
+            scheduledOrigin: ExecutionOrigin.local,
           ),
         ).thenAnswer((_) => backupCompleter.future);
         when(
@@ -454,6 +469,7 @@ void main() {
           () => backupOrchestratorService.executeBackup(
             schedule: any(named: 'schedule'),
             outputDirectory: any(named: 'outputDirectory'),
+            scheduledOrigin: ExecutionOrigin.local,
           ),
         ).thenAnswer((invocation) async {
           scheduleSeen = invocation.namedArguments[#schedule] as Schedule;
@@ -490,6 +506,7 @@ void main() {
           () => backupOrchestratorService.executeBackup(
             schedule: any(named: 'schedule'),
             outputDirectory: any(named: 'outputDirectory'),
+            scheduledOrigin: ExecutionOrigin.local,
           ),
         ).thenAnswer(
           (_) async => const rd.Failure(
@@ -551,6 +568,7 @@ void main() {
           () => backupOrchestratorService.executeBackup(
             schedule: any(named: 'schedule'),
             outputDirectory: any(named: 'outputDirectory'),
+            scheduledOrigin: ExecutionOrigin.local,
           ),
         ).thenAnswer((_) async => rd.Success(history));
         when(
@@ -585,79 +603,141 @@ void main() {
   });
 
   group('SchedulerService remoteCommand (ADR-001)', () {
-    test(
-      'executeNow skips upload, server email, and cleanup when remoteCommand',
-      () async {
-        final destination = BackupDestination(
-          id: 'dest-1',
-          name: 'Local',
-          type: DestinationType.local,
-          config: '{"path":"D:/dest"}',
-        );
-        final schedule = buildSchedule().copyWith(
-          destinationIds: [destination.id],
-        );
-        final backupPath = '${tempDir.path}${Platform.pathSeparator}remote.bak';
-        final backupFile = File(backupPath)..writeAsStringSync('backup');
-        final history = BackupHistory(
-          id: 'history-remote',
-          scheduleId: schedule.id,
-          databaseName: schedule.name,
-          databaseType: schedule.databaseType.name,
-          backupPath: backupFile.path,
-          fileSize: 1024,
-          status: BackupStatus.success,
-          startedAt: DateTime.now().subtract(const Duration(seconds: 3)),
-        );
+    for (final scenario in ['unavailable', 'null', 'empty', 'exception']) {
+      test(
+        'should keep original and fail remote execution when staging is $scenario',
+        () async {
+          final staging = _MockTransferStagingService();
+          when(
+            () => staging.copyToStaging(
+              any(),
+              any(),
+              remoteFolderKey: any(named: 'remoteFolderKey'),
+            ),
+          ).thenAnswer((_) async {
+            if (scenario == 'exception') {
+              throw const FileSystemException('copy failed');
+            }
+            return scenario == 'empty' ? ' ' : null;
+          });
+          final remoteService = SchedulerService(
+            scheduleRepository: scheduleRepository,
+            destinationRepository: destinationRepository,
+            backupHistoryRepository: backupHistoryRepository,
+            backupOrchestratorService: backupOrchestratorService,
+            destinationOrchestrator: destinationOrchestrator,
+            cleanupService: cleanupService,
+            notificationService: notificationService,
+            scheduleCalculator: scheduleCalculator,
+            storageChecker: storageChecker,
+            progressNotifier: progressNotifier,
+            licensePolicyService: licensePolicyService,
+            transferStagingService: scenario == 'unavailable' ? null : staging,
+          );
+          when(
+            () => backupHistoryRepository.updateHistoryAndLogIfRunning(
+              history: any(named: 'history'),
+              logStep: LogStepConstants.stagingFailed,
+              logLevel: LogLevel.error,
+              logMessage: any(named: 'logMessage'),
+              logDetails: any(named: 'logDetails'),
+            ),
+          ).thenAnswer(
+            (call) async =>
+                rd.Success(call.namedArguments[#history] as BackupHistory),
+          );
+          final destination = BackupDestination(
+            id: 'dest-1',
+            name: 'Local',
+            type: DestinationType.local,
+            config: '{"path":"D:/dest"}',
+          );
+          final schedule = buildSchedule().copyWith(
+            destinationIds: [destination.id],
+          );
+          final backupPath =
+              '${tempDir.path}${Platform.pathSeparator}remote.bak';
+          final backupFile = File(backupPath)..writeAsStringSync('backup');
+          final history = BackupHistory(
+            id: 'history-remote',
+            scheduleId: schedule.id,
+            databaseName: schedule.name,
+            databaseType: schedule.databaseType.name,
+            backupPath: backupFile.path,
+            fileSize: 1024,
+            status: BackupStatus.success,
+            startedAt: DateTime.now().subtract(const Duration(seconds: 3)),
+          );
 
-        when(
-          () => scheduleRepository.getById(scheduleId),
-        ).thenAnswer((_) async => rd.Success(schedule));
-        when(
-          () => backupOrchestratorService.executeBackup(
-            schedule: any(named: 'schedule'),
-            outputDirectory: any(named: 'outputDirectory'),
-            notifyOnComplete: false,
-          ),
-        ).thenAnswer((_) async => rd.Success(history));
-        when(
-          () => scheduleCalculator.getNextRunTime(any()),
-        ).thenReturn(DateTime.now().add(const Duration(days: 1)));
-        when(
-          () => scheduleRepository.update(any()),
-        ).thenAnswer((_) async => rd.Success(schedule));
+          when(
+            () => scheduleRepository.getById(scheduleId),
+          ).thenAnswer((_) async => rd.Success(schedule));
+          when(
+            () => backupOrchestratorService.executeBackup(
+              schedule: any(named: 'schedule'),
+              outputDirectory: any(named: 'outputDirectory'),
+              notifyOnComplete: false,
+              scheduledOrigin: ExecutionOrigin.remoteCommand,
+            ),
+          ).thenAnswer((_) async => rd.Success(history));
+          when(
+            () => scheduleCalculator.getNextRunTime(any()),
+          ).thenReturn(DateTime.now().add(const Duration(days: 1)));
+          when(
+            () => scheduleRepository.update(any()),
+          ).thenAnswer((_) async => rd.Success(schedule));
 
-        final result = await service.executeNow(
-          scheduleId,
-          executionOrigin: ExecutionOrigin.remoteCommand,
-        );
+          final result = await remoteService.executeNow(
+            scheduleId,
+            executionOrigin: ExecutionOrigin.remoteCommand,
+          );
 
-        expect(result.isSuccess(), isTrue);
-        verifyNever(
-          () => destinationRepository.getByIds(any()),
-        );
-        verifyNever(
-          () => destinationOrchestrator.uploadToAllDestinations(
-            sourceFilePath: any(named: 'sourceFilePath'),
-            destinations: any(named: 'destinations'),
-            isCancelled: any(named: 'isCancelled'),
-            backupId: any(named: 'backupId'),
-            onProgress: any(named: 'onProgress'),
-          ),
-        );
-        verifyNever(
-          () => notificationService.notifyBackupComplete(any()),
-        );
-        verifyNever(
-          () => cleanupService.cleanOldBackups(
-            destinations: any(named: 'destinations'),
-            backupHistoryId: any(named: 'backupHistoryId'),
-            schedule: any(named: 'schedule'),
-          ),
-        );
-      },
-    );
-
+          expect(result.isError(), isTrue);
+          expect(await backupFile.readAsString(), 'backup');
+          final failed =
+              verify(
+                    () => backupHistoryRepository.updateHistoryAndLogIfRunning(
+                      history: captureAny(named: 'history'),
+                      logStep: LogStepConstants.stagingFailed,
+                      logLevel: LogLevel.error,
+                      logMessage: any(named: 'logMessage'),
+                      logDetails: any(named: 'logDetails'),
+                    ),
+                  ).captured.single
+                  as BackupHistory;
+          expect(failed.status, BackupStatus.error);
+          expect(failed.backupPath, backupFile.path);
+          verifyNever(
+            () => progressNotifier.completeBackup(
+              message: any(named: 'message'),
+              backupPath: any(named: 'backupPath'),
+            ),
+          );
+          verifyNever(
+            () => destinationRepository.getByIds(any()),
+          );
+          verifyNever(
+            () => destinationOrchestrator.uploadToAllDestinations(
+              sourceFilePath: any(named: 'sourceFilePath'),
+              destinations: any(named: 'destinations'),
+              isCancelled: any(named: 'isCancelled'),
+              backupId: any(named: 'backupId'),
+              onProgress: any(named: 'onProgress'),
+            ),
+          );
+          verifyNever(
+            () => notificationService.notifyBackupComplete(any()),
+          );
+          verifyNever(
+            () => cleanupService.cleanOldBackups(
+              destinations: any(named: 'destinations'),
+              backupHistoryId: any(named: 'backupHistoryId'),
+              schedule: any(named: 'schedule'),
+            ),
+          );
+        },
+      );
+    }
     test(
       'executeNow uses provided runId for remoteCommand staging key',
       () async {
@@ -693,6 +773,7 @@ void main() {
             schedule: any(named: 'schedule'),
             outputDirectory: any(named: 'outputDirectory'),
             notifyOnComplete: false,
+            scheduledOrigin: ExecutionOrigin.remoteCommand,
           ),
         ).thenAnswer((_) async => rd.Success(history));
         when(
@@ -770,6 +851,7 @@ void main() {
             schedule: any(named: 'schedule'),
             outputDirectory: any(named: 'outputDirectory'),
             notifyOnComplete: false,
+            scheduledOrigin: ExecutionOrigin.remoteCommand,
           ),
         ).thenAnswer((_) async => rd.Success(history));
         when(
@@ -796,187 +878,324 @@ void main() {
           transferStagingService: staging,
         );
 
-        await remoteService.executeNow(
+        final result = await remoteService.executeNow(
           scheduleId,
           executionOrigin: ExecutionOrigin.remoteCommand,
           runId: fixedRunId,
         );
 
+        expect(result.isSuccess(), isTrue);
+        expect(await File(backupPath).exists(), isFalse);
         final staged = File(
           p.join(transferBase.path, 'remote', fixedRunId, 'x.bak'),
         );
-        expect(await staged.exists(), isTrue);
+        expect(await staged.readAsString(), 'z');
+        verifyNever(() => notificationService.notifyBackupComplete(any()));
       },
     );
   });
 
   group('SchedulerService notifications', () {
-    test(
-      'executeNow notifies completion on successful scheduled backup',
-      () async {
-        final schedule = buildSchedule();
-        final backupPath = '${tempDir.path}${Platform.pathSeparator}ok.bak';
-        final backupFile = File(backupPath)..writeAsStringSync('backup');
-        final history = BackupHistory(
-          id: 'history-ok',
-          scheduleId: schedule.id,
-          databaseName: schedule.name,
-          databaseType: schedule.databaseType.name,
-          backupPath: backupFile.path,
-          fileSize: 1024,
-          status: BackupStatus.success,
-          startedAt: DateTime.now().subtract(const Duration(seconds: 5)),
-        );
-
-        when(
-          () => scheduleRepository.getById(scheduleId),
-        ).thenAnswer((_) async => rd.Success(schedule));
-        when(
-          () => backupOrchestratorService.executeBackup(
-            schedule: any(named: 'schedule'),
-            outputDirectory: any(named: 'outputDirectory'),
-          ),
-        ).thenAnswer((_) async => rd.Success(history));
-        when(
-          () => notificationService.notifyBackupComplete(any()),
-        ).thenAnswer((_) async => const rd.Success(true));
-        when(
-          () => destinationOrchestrator.uploadToAllDestinations(
-            sourceFilePath: any(named: 'sourceFilePath'),
-            destinations: any(named: 'destinations'),
-            isCancelled: any(named: 'isCancelled'),
-            backupId: any(named: 'backupId'),
-            onProgress: any(named: 'onProgress'),
-          ),
-        ).thenAnswer((invocation) async {
-          final dests =
-              invocation.namedArguments[#destinations]
-                  as List<BackupDestination>;
-          return List.generate(
-            dests.length,
-            (_) => const rd.Success(()),
+    for (final scenario in [
+      'success',
+      'history-failure',
+      'notification-failure',
+    ]) {
+      test(
+        'should preserve the only copy and report the backup result on $scenario',
+        () async {
+          final schedule = buildSchedule();
+          final backupPath = '${tempDir.path}${Platform.pathSeparator}ok.bak';
+          final backupFile = File(backupPath)..writeAsStringSync('backup');
+          final history = BackupHistory(
+            id: 'history-ok',
+            scheduleId: schedule.id,
+            databaseName: schedule.name,
+            databaseType: schedule.databaseType.name,
+            backupPath: backupFile.path,
+            fileSize: 1024,
+            status: BackupStatus.success,
+            startedAt: DateTime.now().subtract(const Duration(seconds: 5)),
           );
-        });
-        when(
-          () => cleanupService.cleanOldBackups(
-            destinations: any(named: 'destinations'),
-            backupHistoryId: any(named: 'backupHistoryId'),
-            schedule: any(named: 'schedule'),
-          ),
-        ).thenAnswer((_) async => const rd.Success(rd.unit));
-        when(
-          () => scheduleCalculator.getNextRunTime(any()),
-        ).thenReturn(DateTime.now().add(const Duration(days: 1)));
-        when(
-          () => scheduleRepository.update(any()),
-        ).thenAnswer((_) async => rd.Success(schedule));
 
-        final result = await service.executeNow(scheduleId);
-
-        expect(result.isSuccess(), isTrue);
-        verify(
-          () => notificationService.notifyBackupComplete(history),
-        ).called(1);
-        verify(() => licensePolicyService.setRunContext(any())).called(1);
-        verify(() => licensePolicyService.clearRunContext()).called(1);
-      },
-    );
-
-    test(
-      'executeNow notifies with error history when upload fails for destination',
-      () async {
-        final destination = BackupDestination(
-          id: 'dest-1',
-          name: 'Local',
-          type: DestinationType.local,
-          config: '{"path":"D:/dest"}',
-        );
-        final schedule = buildSchedule().copyWith(
-          destinationIds: [destination.id],
-        );
-        final backupPath = '${tempDir.path}${Platform.pathSeparator}error.bak';
-        final backupFile = File(backupPath)..writeAsStringSync('backup');
-        final history = BackupHistory(
-          id: 'history-error',
-          scheduleId: schedule.id,
-          databaseName: schedule.name,
-          databaseType: schedule.databaseType.name,
-          backupPath: backupFile.path,
-          fileSize: 2048,
-          status: BackupStatus.success,
-          startedAt: DateTime.now().subtract(const Duration(seconds: 10)),
-        );
-
-        when(
-          () => scheduleRepository.getById(scheduleId),
-        ).thenAnswer((_) async => rd.Success(schedule));
-        when(
-          () => destinationRepository.getByIds(any()),
-        ).thenAnswer((_) async => rd.Success([destination]));
-        when(
-          () => backupOrchestratorService.executeBackup(
-            schedule: any(named: 'schedule'),
-            outputDirectory: any(named: 'outputDirectory'),
-          ),
-        ).thenAnswer((_) async => rd.Success(history));
-        when(
-          () => destinationOrchestrator.uploadToAllDestinations(
-            sourceFilePath: any(named: 'sourceFilePath'),
-            destinations: any(named: 'destinations'),
-            isCancelled: any(named: 'isCancelled'),
-            backupId: any(named: 'backupId'),
-            onProgress: any(named: 'onProgress'),
-          ),
-        ).thenAnswer(
-          (_) async => [
-            const rd.Failure(
-              ValidationFailure(message: 'falha upload'),
+          when(
+            () => scheduleRepository.getById(scheduleId),
+          ).thenAnswer((_) async => rd.Success(schedule));
+          when(
+            () => backupOrchestratorService.executeBackup(
+              schedule: any(named: 'schedule'),
+              outputDirectory: any(named: 'outputDirectory'),
+              scheduledOrigin: ExecutionOrigin.local,
             ),
-          ],
-        );
-        when(
+          ).thenAnswer((_) async => rd.Success(history));
+          when(
+            () => notificationService.notifyBackupComplete(any()),
+          ).thenAnswer((_) async => const rd.Success(true));
+          when(
+            () => destinationOrchestrator.uploadToAllDestinations(
+              sourceFilePath: any(named: 'sourceFilePath'),
+              destinations: any(named: 'destinations'),
+              isCancelled: any(named: 'isCancelled'),
+              backupId: any(named: 'backupId'),
+              onProgress: any(named: 'onProgress'),
+            ),
+          ).thenAnswer((invocation) async {
+            final dests =
+                invocation.namedArguments[#destinations]
+                    as List<BackupDestination>;
+            return List.generate(
+              dests.length,
+              (_) => const rd.Success(()),
+            );
+          });
+          when(
+            () => cleanupService.cleanOldBackups(
+              destinations: any(named: 'destinations'),
+              backupHistoryId: any(named: 'backupHistoryId'),
+              schedule: any(named: 'schedule'),
+            ),
+          ).thenAnswer((_) async => const rd.Success(rd.unit));
+          when(
+            () => scheduleCalculator.getNextRunTime(any()),
+          ).thenReturn(DateTime.now().add(const Duration(days: 1)));
+          when(
+            () => scheduleRepository.update(any()),
+          ).thenAnswer((_) async => rd.Success(schedule));
+
+          if (scenario == 'notification-failure') {
+            when(() => notificationService.notifyBackupComplete(any()))
+                .thenThrow(StateError('SMTP unavailable'));
+          }
+          if (scenario == 'history-failure') {
+            when(
+              () => backupHistoryRepository.updateHistoryAndLogIfRunning(
+                history: any(named: 'history'),
+                logStep: LogStepConstants.backupSuccess,
+                logLevel: LogLevel.info,
+                logMessage: any(named: 'logMessage'),
+              ),
+            ).thenAnswer(
+              (_) async =>
+                  const rd.Failure(DatabaseFailure(message: 'write failed')),
+            );
+            when(
+              () => backupHistoryRepository.updateHistoryAndLogIfRunning(
+                history: any(named: 'history'),
+                logStep: LogStepConstants.backupError,
+                logLevel: LogLevel.error,
+                logMessage: any(named: 'logMessage'),
+                logDetails: any(named: 'logDetails'),
+              ),
+            ).thenAnswer((_) async => rd.Success(history));
+          }
+          final result = await service.executeNow(scheduleId);
+
+          expect(backupFile.existsSync(), isTrue);
+          if (scenario == 'history-failure') {
+            expect(result.isError(), isTrue);
+            verifyNever(() => notificationService.notifyBackupComplete(any()));
+            return;
+          }
+          expect(result.isSuccess(), isTrue);
+          verifyInOrder([
+            () => backupHistoryRepository.updateHistoryAndLogIfRunning(
+              history: any(named: 'history'),
+              logStep: LogStepConstants.backupSuccess,
+              logLevel: LogLevel.info,
+              logMessage: any(named: 'logMessage'),
+            ),
+            () => notificationService.notifyBackupComplete(history),
+          ]);
+          verifyNever(() => notificationService.notifyBackupComplete(any()));
+          verify(() => licensePolicyService.setRunContext(any())).called(1);
+          verify(() => licensePolicyService.clearRunContext()).called(1);
+        },
+      );
+    }
+
+    Future<void> checkFailedUpload(
+      Future<List<rd.Result<void>>> Function() upload, {
+      bool includeLocal = false,
+      bool expectLocalCleanup = false,
+      bool cancelled = false,
+    }) async {
+      final drive = BackupDestination(
+        id: 'drive',
+        name: 'Google Drive',
+        type: DestinationType.googleDrive,
+        config: '{"folderName":"Backups"}',
+      );
+      final local = BackupDestination(
+        id: 'dest-1',
+        name: 'Local',
+        type: DestinationType.local,
+        config: '{"path":"D:/dest"}',
+      );
+      final destinations = [drive, if (includeLocal) local];
+      final schedule = buildSchedule().copyWith(
+        destinationIds: destinations.map((d) => d.id).toList(),
+      );
+      final backupPath = '${tempDir.path}${Platform.pathSeparator}error.bak';
+      final backupFile = File(backupPath)..writeAsStringSync('backup');
+      final history = BackupHistory(
+        id: 'history-error',
+        scheduleId: schedule.id,
+        databaseName: schedule.name,
+        databaseType: schedule.databaseType.name,
+        backupPath: backupFile.path,
+        fileSize: 2048,
+        status: BackupStatus.success,
+        startedAt: DateTime.now().subtract(const Duration(seconds: 10)),
+      );
+
+      when(
+        () => scheduleRepository.getById(scheduleId),
+      ).thenAnswer((_) async => rd.Success(schedule));
+      when(
+        () => destinationRepository.getByIds(any()),
+      ).thenAnswer((_) async => rd.Success(destinations));
+      when(
+        () => backupOrchestratorService.executeBackup(
+          schedule: any(named: 'schedule'),
+          outputDirectory: any(named: 'outputDirectory'),
+          scheduledOrigin: ExecutionOrigin.local,
+        ),
+      ).thenAnswer((_) async => rd.Success(history));
+      when(
+        () => destinationOrchestrator.uploadToAllDestinations(
+          sourceFilePath: any(named: 'sourceFilePath'),
+          destinations: any(named: 'destinations'),
+          isCancelled: any(named: 'isCancelled'),
+          backupId: any(named: 'backupId'),
+          onProgress: any(named: 'onProgress'),
+        ),
+      ).thenAnswer((_) => upload());
+      when(
+        () => backupHistoryRepository.updateHistoryAndLogIfRunning(
+          history: any(named: 'history'),
+          logStep: any(named: 'logStep'),
+          logLevel: LogLevel.error,
+          logMessage: any(named: 'logMessage'),
+          logDetails: any(named: 'logDetails'),
+        ),
+      ).thenAnswer((_) async => rd.Success(history));
+      when(
+        () => notificationService.notifyBackupComplete(any()),
+      ).thenAnswer((_) async => const rd.Success(true));
+      when(() => progressNotifier.failBackup(any())).thenReturn(null);
+      when(
+        () => backupHistoryRepository.updateHistoryAndLogIfRunning(
+          history: any(named: 'history'),
+          logStep: LogStepConstants.backupCancelled,
+          logLevel: LogLevel.warning,
+          logMessage: any(named: 'logMessage'),
+        ),
+      ).thenAnswer((_) async => rd.Success(history));
+      when(
+        () => cleanupService.cleanOldBackups(
+          destinations: any(named: 'destinations'),
+          backupHistoryId: any(named: 'backupHistoryId'),
+          schedule: any(named: 'schedule'),
+        ),
+      ).thenAnswer((_) async => const rd.Success(rd.unit));
+
+      final result = await service.executeNow(scheduleId);
+
+      expect(result.isError(), isTrue);
+      expect(backupFile.existsSync(), isTrue);
+      verifyNever(
+        () => backupHistoryRepository.updateHistoryAndLogIfRunning(
+          history: any(named: 'history'),
+          logStep: LogStepConstants.backupSuccess,
+          logLevel: LogLevel.info,
+          logMessage: any(named: 'logMessage'),
+        ),
+      );
+      if (cancelled) {
+        verify(
           () => backupHistoryRepository.updateHistoryAndLogIfRunning(
             history: any(named: 'history'),
-            logStep: any(named: 'logStep'),
-            logLevel: LogLevel.error,
+            logStep: LogStepConstants.backupCancelled,
+            logLevel: LogLevel.warning,
             logMessage: any(named: 'logMessage'),
-            logDetails: any(named: 'logDetails'),
           ),
-        ).thenAnswer((_) async => rd.Success(history));
-        when(
-          () => notificationService.notifyBackupComplete(any()),
-        ).thenAnswer((_) async => const rd.Success(true));
-        when(() => progressNotifier.failBackup(any())).thenReturn(null);
-        when(
+        ).called(1);
+        verifyNever(() => notificationService.notifyBackupComplete(any()));
+        verifyNever(
           () => cleanupService.cleanOldBackups(
             destinations: any(named: 'destinations'),
             backupHistoryId: any(named: 'backupHistoryId'),
             schedule: any(named: 'schedule'),
           ),
-        ).thenAnswer((_) async => const rd.Success(rd.unit));
-
-        final result = await service.executeNow(scheduleId);
-
-        expect(result.isError(), isTrue);
-        final capturedHistory =
-            verify(
-                  () => notificationService.notifyBackupComplete(captureAny()),
-                ).captured.single
-                as BackupHistory;
-        expect(capturedHistory.status, BackupStatus.error);
-        expect(
-          capturedHistory.errorMessage,
-          contains('falhou ao enviar para destinos'),
         );
-        verify(
+        return;
+      }
+      final capturedHistory =
+          verify(
+                () => notificationService.notifyBackupComplete(captureAny()),
+              ).captured.single
+              as BackupHistory;
+      expect(capturedHistory.status, BackupStatus.error);
+      expect(
+        capturedHistory.errorMessage,
+        contains('falhou ao enviar para destinos'),
+      );
+      if (!expectLocalCleanup) {
+        verifyNever(
           () => cleanupService.cleanOldBackups(
             destinations: any(named: 'destinations'),
-            backupHistoryId: 'history-error',
+            backupHistoryId: any(named: 'backupHistoryId'),
             schedule: any(named: 'schedule'),
           ),
-        ).called(1);
+        );
+        return;
+      }
+      final cleaned = verify(
+        () => cleanupService.cleanOldBackups(
+          destinations: captureAny(named: 'destinations'),
+          backupHistoryId: 'history-error',
+          schedule: any(named: 'schedule'),
+        ),
+      ).captured.single;
+      expect(cleaned, [local]);
+    }
+
+    const rejected = rd.Failure(ValidationFailure(message: 'invalid_grant'));
+    test(
+      'should notify once and skip cleanup when Drive rejects upload',
+      () async {
+        await checkFailedUpload(() async => [rejected]);
       },
     );
+
+    test(
+      'should clean only local when Drive fails and local succeeds',
+      () async {
+        await checkFailedUpload(
+          () async => [rejected, const rd.Success(())],
+          includeLocal: true,
+          expectLocalCleanup: true,
+        );
+      },
+    );
+
+    test('should skip cleanup when upload times out', () async {
+      await checkFailedUpload(() async => throw TimeoutException('timeout'));
+    });
+
+    test('should preserve the file when cancelled during upload', () async {
+      await checkFailedUpload(() async {
+        expect((await service.cancelExecution(scheduleId)).isSuccess(), isTrue);
+        return [const rd.Success(())];
+      }, cancelled: true);
+    });
+
+    test('should skip cleanup when upload results are incomplete', () async {
+      await checkFailedUpload(
+        () async => [const rd.Success(())],
+        includeLocal: true,
+      );
+    });
 
     test(
       'executeNow skips disabled destinations for upload and cleanup',
@@ -1020,6 +1239,7 @@ void main() {
           () => backupOrchestratorService.executeBackup(
             schedule: any(named: 'schedule'),
             outputDirectory: any(named: 'outputDirectory'),
+            scheduledOrigin: ExecutionOrigin.local,
           ),
         ).thenAnswer((_) async => rd.Success(history));
         when(
@@ -1056,6 +1276,11 @@ void main() {
         final result = await service.executeNow(scheduleId);
 
         expect(result.isSuccess(), isTrue);
+        verify(
+          () => progressNotifier.completeBackup(
+            message: any(named: 'message'),
+          ),
+        ).called(1);
         final uploaded =
             verify(
                   () => destinationOrchestrator.uploadToAllDestinations(
@@ -1115,6 +1340,7 @@ void main() {
           () => backupOrchestratorService.executeBackup(
             schedule: any(named: 'schedule'),
             outputDirectory: any(named: 'outputDirectory'),
+            scheduledOrigin: ExecutionOrigin.local,
           ),
         );
         verifyNever(

@@ -8,6 +8,9 @@ class FailureCodes {
   static const String backupFileNotFound = 'BACKUP_FILE_NOT_FOUND';
   static const String uploadFailed = 'UPLOAD_FAILED';
   static const String uploadCancelled = 'UPLOAD_CANCELLED';
+  static const String googleReauthorizationRequired =
+      'GOOGLE_REAUTHORIZATION_REQUIRED';
+  static const String googleOAuthTransient = 'GOOGLE_OAUTH_TRANSIENT';
   static const String circuitBreakerOpen = 'CIRCUIT_BREAKER_OPEN';
   static const String validationFailed = 'VALIDATION_FAILED';
   static const String invalidInput = 'INVALID_INPUT';

@@ -53,7 +53,9 @@ class BackupHistoryDao extends DatabaseAccessor<AppDatabase>
       (select(backupHistoryTable)..where(
             (t) =>
                 t.status.equals('running') &
-                t.startedAt.isSmallerThanValue(cutoff),
+                t.startedAt.isSmallerThanValue(cutoff) &
+                (t.lastProgressAt.isNull() |
+                    t.lastProgressAt.isSmallerThanValue(cutoff)),
           ))
           .get();
 

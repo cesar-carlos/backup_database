@@ -33,11 +33,13 @@ bool isRetryableFailure(Object failure) {
 }
 
 bool? _retryDecisionFromFailureCode(String code) {
-  if (code == FailureCodes.ftpIntegrityValidationInconclusive ||
+  if (code == FailureCodes.googleOAuthTransient ||
+      code == FailureCodes.ftpIntegrityValidationInconclusive ||
       code == FailureCodes.integrityValidationInconclusive) {
     return true;
   }
   if (code == FailureCodes.uploadCancelled ||
+      code == FailureCodes.googleReauthorizationRequired ||
       code == FailureCodes.backupCancelled ||
       code == FailureCodes.validationFailed ||
       code == FailureCodes.ftpIntegrityValidationFailed) {

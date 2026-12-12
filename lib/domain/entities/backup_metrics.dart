@@ -12,6 +12,7 @@ class BackupMetrics {
     this.compressionDuration = Duration.zero,
     this.uploadDuration = Duration.zero,
     this.cleanupDuration = Duration.zero,
+    this.preserveOriginal = false,
     this.sybaseOptions,
   });
 
@@ -25,6 +26,9 @@ class BackupMetrics {
   final Duration compressionDuration;
   final Duration uploadDuration;
   final Duration cleanupDuration;
+
+  /// The generated artifact is the backup itself, not a disposable upload source.
+  final bool preserveOriginal;
   final Map<String, dynamic>? sybaseOptions;
 
   BackupMetrics copyWith({
@@ -38,6 +42,7 @@ class BackupMetrics {
     Duration? compressionDuration,
     Duration? uploadDuration,
     Duration? cleanupDuration,
+    bool? preserveOriginal,
     Map<String, dynamic>? sybaseOptions,
   }) {
     return BackupMetrics(
@@ -51,6 +56,7 @@ class BackupMetrics {
       compressionDuration: compressionDuration ?? this.compressionDuration,
       uploadDuration: uploadDuration ?? this.uploadDuration,
       cleanupDuration: cleanupDuration ?? this.cleanupDuration,
+      preserveOriginal: preserveOriginal ?? this.preserveOriginal,
       sybaseOptions: sybaseOptions ?? this.sybaseOptions,
     );
   }
@@ -62,6 +68,7 @@ class BackupMetrics {
     'compressionDurationMs': compressionDuration.inMilliseconds,
     'uploadDurationMs': uploadDuration.inMilliseconds,
     'cleanupDurationMs': cleanupDuration.inMilliseconds,
+    if (preserveOriginal) 'preserveOriginal': true,
     'backupSizeBytes': backupSizeBytes,
     'backupSpeedMbPerSec': backupSpeedMbPerSec,
     'backupType': backupType,
@@ -127,6 +134,7 @@ class BackupMetrics {
         compressionDuration: Duration(milliseconds: compressionMs),
         uploadDuration: Duration(milliseconds: uploadMs),
         cleanupDuration: Duration(milliseconds: cleanupMs),
+        preserveOriginal: map['preserveOriginal'] == true,
         backupSizeBytes: map['backupSizeBytes'] as int? ?? 0,
         backupSpeedMbPerSec:
             (map['backupSpeedMbPerSec'] as num?)?.toDouble() ?? 0,

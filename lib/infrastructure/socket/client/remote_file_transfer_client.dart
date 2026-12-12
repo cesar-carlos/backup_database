@@ -42,6 +42,7 @@ class FileTransferState {
   int transferChunkSize;
   int lastLoggedTransferPercent = -1;
   int lastLoggedProgressPercent = -1;
+  Future<void> metadataWrites = Future<void>.value();
   Timer? _idleWatchdog;
 
   void resetIdleWatchdog(Duration timeout, void Function() onTimeout) {
@@ -94,12 +95,13 @@ class RemoteFileTransferClient {
     final transfers = Map<int, FileTransferState>.from(_activeTransfers);
     _activeTransfers.clear();
     for (final state in transfers.values) {
+      state.cancelIdleWatchdog();
+      await state.metadataWrites;
       if (!state.completer.isCompleted) {
         state.completer.complete(
           rd.Failure(failure is Exception ? failure : Exception('$failure')),
         );
       }
-      state.cancelIdleWatchdog();
       if (closeSinks) {
         try {
           await state.fileSink.close();
@@ -292,26 +294,28 @@ class RemoteFileTransferClient {
         'expectedSize: ${state.expectedSize}, '
         'chunkSize: ${state.transferChunkSize}',
       );
-      try {
-        await _resumeMetadataStore.write(
-          state.outputPath,
-          FileTransferResumeMetadata(
-            filePath: state.sourceFilePath,
-            partFilePath: state.partFilePath,
-            chunkSize: state.transferChunkSize,
-            expectedSize: state.expectedSize > 0 ? state.expectedSize : null,
-            expectedHash: state.expectedHash,
-            isCompressed: state.isCompressed,
-            scheduleId: state.scheduleId,
-            runId: state.runId,
-            updatedAt: DateTime.now(),
-          ),
-        );
-      } on Object catch (e) {
-        LoggerService.warning(
-          '[ConnectionManager] Falha ao persistir metadata de resume: $e',
-        );
-      }
+      // O socket pode entregar o último bloco antes de terminar a escrita.
+      final metadata = FileTransferResumeMetadata(
+        filePath: state.sourceFilePath,
+        partFilePath: state.partFilePath,
+        chunkSize: state.transferChunkSize,
+        expectedSize: state.expectedSize > 0 ? state.expectedSize : null,
+        expectedHash: state.expectedHash,
+        isCompressed: state.isCompressed,
+        scheduleId: state.scheduleId,
+        runId: state.runId,
+        updatedAt: DateTime.now(),
+      );
+      state.metadataWrites = state.metadataWrites.then((_) async {
+        try {
+          await _resumeMetadataStore.write(state.outputPath, metadata);
+        } on Object catch (e) {
+          LoggerService.warning(
+            '[ConnectionManager] Falha ao persistir metadata de resume: $e',
+          );
+        }
+      });
+      await state.metadataWrites;
       return;
     }
     if (isFileChunkMessage(message)) {
@@ -417,6 +421,7 @@ class RemoteFileTransferClient {
     final state = _activeTransfers.remove(requestId);
     if (state != null) {
       state.cancelIdleWatchdog();
+      await state.metadataWrites;
       try {
         await state.fileSink.close();
       } on Object catch (e) {
@@ -446,7 +451,6 @@ class RemoteFileTransferClient {
       await state.fileSink.close();
       await _waitForFileRelease(state.partFilePath);
       final partFile = File(state.partFilePath);
-      final finalFile = File(state.outputPath);
       final partSize = await partFile.length();
       LoggerService.info(
         '[ConnectionManager] Tamanho do arquivo parcial: $partSize bytes',
@@ -497,14 +501,21 @@ class RemoteFileTransferClient {
           '[ConnectionManager] SHA-256 não disponível no metadata. Integridade não verificada.',
         );
       }
-      if (await finalFile.exists()) {
-        await finalFile.delete();
-      }
       await partFile.rename(state.outputPath);
       LoggerService.info(
         '[ConnectionManager] ✓ Arquivo renomeado e salvo com sucesso!',
       );
-      await _resumeMetadataStore.delete(state.outputPath);
+      await state.metadataWrites;
+      try {
+        await _resumeMetadataStore.delete(state.outputPath);
+      } on FileSystemException catch (error) {
+        // O arquivo já foi validado e publicado. A próxima solicitação
+        // também descarta metadados quando não há arquivo parcial.
+        LoggerService.warning(
+          'Download salvo. Limpeza dos metadados de retomada pendente '
+          '(erro do sistema ${error.osError?.errorCode}).',
+        );
+      }
       state.completer.complete(const rd.Success(rd.unit));
     } on Object catch (e) {
       LoggerService.error('[ConnectionManager] ✗ Erro ao salvar arquivo: $e');

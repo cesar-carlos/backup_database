@@ -15,6 +15,7 @@ import 'package:backup_database/domain/entities/backup_log.dart';
 import 'package:backup_database/domain/entities/backup_metrics.dart';
 import 'package:backup_database/domain/entities/backup_type.dart';
 import 'package:backup_database/domain/entities/compression_format.dart';
+import 'package:backup_database/domain/entities/execution_origin.dart';
 import 'package:backup_database/domain/entities/schedule.dart';
 import 'package:backup_database/domain/repositories/repositories.dart';
 import 'package:backup_database/domain/services/backup_execution_result.dart';
@@ -34,6 +35,22 @@ import 'package:backup_database/domain/use_cases/backup/validate_sybase_log_back
 import 'package:backup_database/domain/use_cases/storage/validate_backup_directory.dart';
 import 'package:path/path.dart' as p;
 import 'package:result_dart/result_dart.dart' as rd;
+
+extension BackupCompletion on IBackupHistoryRepository {
+  Future<rd.Result<BackupHistory>> recordCompletedBackup(
+    BackupHistory history,
+  ) {
+    final warning = history.status == BackupStatus.warning;
+    return updateHistoryAndLogIfRunning(
+      history: history,
+      logStep: LogStepConstants.backupSuccess,
+      logLevel: warning ? LogLevel.warning : LogLevel.info,
+      logMessage: warning
+          ? 'Backup finalizado sem novos dados (warning)'
+          : 'Backup finalizado com sucesso',
+    );
+  }
+}
 
 class BackupOrchestratorService {
   BackupOrchestratorService({
@@ -124,6 +141,7 @@ class BackupOrchestratorService {
     required Schedule schedule,
     required String outputDirectory,
     bool notifyOnComplete = true,
+    ExecutionOrigin? scheduledOrigin,
   }) async {
     LoggerService.info('Iniciando backup para schedule: ${schedule.name}');
     if (ExecutionOwnership.administrativeUi) {
@@ -461,16 +479,6 @@ class BackupOrchestratorService {
       final finalStatus = isEmptyLogBackup
           ? BackupStatus.warning
           : BackupStatus.success;
-      // Bug histórico: este ternário tinha `LogStepConstants.backupSuccess`
-      // nos dois ramos — branches idênticas, sintoma de copy/paste. Como
-      // ambos os caminhos representam "backup terminou OK" (apenas o
-      // status final difere), mantemos a semântica unificada e removemos
-      // o ternário enganador.
-      const logStep = LogStepConstants.backupSuccess;
-      final logMessage = isEmptyLogBackup
-          ? 'Backup finalizado sem novos dados (warning)'
-          : 'Backup finalizado com sucesso';
-
       history = history.copyWith(
         backupPath: backupPath,
         fileSize: fileSize,
@@ -481,13 +489,34 @@ class BackupOrchestratorService {
         metrics: metrics,
       );
 
-      final updateResult = await _backupHistoryRepository
-          .updateHistoryAndLogIfRunning(
-            history: history,
-            logStep: logStep,
-            logLevel: isEmptyLogBackup ? LogLevel.warning : LogLevel.info,
-            logMessage: logMessage,
-          );
+      // O agendador ainda precisa confirmar o envio. O registro persistido
+      // deve continuar em execução para permitir falha ou cancelamento.
+      if (scheduledOrigin != null) {
+        // Registre o artefato antes do upload para recuperação após reinício.
+        history = history.copyWith(
+          metrics: metrics.copyWith(
+            preserveOriginal:
+                scheduledOrigin == ExecutionOrigin.local &&
+                schedule.destinationIds.isEmpty,
+          ),
+          lastProgressAt: DateTime.now(),
+        );
+        final checkpoint = await _backupHistoryRepository.update(
+          history.copyWith(
+            status: BackupStatus.running,
+            finishedAt: null,
+            durationSeconds: null,
+          ),
+        );
+        if (checkpoint.isError()) throw checkpoint.exceptionOrNull()!;
+        LoggerService.info(
+          'Arquivo gerado, aguardando conclusão do agendamento',
+        );
+        return rd.Success(history);
+      }
+      final updateResult = await _backupHistoryRepository.recordCompletedBackup(
+        history,
+      );
       updateResult.fold(
         (_) {},
         (e) => LoggerService.warning('Erro ao atualizar histórico e log: $e'),

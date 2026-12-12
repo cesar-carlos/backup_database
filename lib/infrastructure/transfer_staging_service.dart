@@ -16,98 +16,103 @@ class TransferStagingService implements ITransferStagingService {
   final String _transferBasePath;
   final DateTime Function() _clock;
 
-  String _remoteKey(String scheduleId, String? remoteFolderKey) =>
-      remoteFolderKey ?? scheduleId;
-
   @override
   Future<String?> copyToStaging(
     String backupPath,
     String scheduleId, {
     String? remoteFolderKey,
   }) async {
-    final folderKey = _remoteKey(scheduleId, remoteFolderKey);
-    final normalized = p.normalize(p.absolute(backupPath));
-    final entityType = await FileSystemEntity.type(normalized);
+    final key = remoteFolderKey ?? scheduleId;
+    if (backupPath.trim().isEmpty) return null;
+    Directory? work;
+    try {
+      final folder = await stagingDirectory(_transferBasePath, key);
+      if (folder == null) return null;
+      final normalized = p.normalize(p.absolute(backupPath));
+      final type = await FileSystemEntity.type(normalized, followLinks: false);
+      if (type != FileSystemEntityType.file &&
+          type != FileSystemEntityType.directory) {
+        return null;
+      }
+      final source = await File(normalized).resolveSymbolicLinks();
+      final base = Directory(_transferBasePath);
+      if (!await base.exists()) await base.create(recursive: true);
+      final physicalBase = await base.resolveSymbolicLinks();
+      final remote = p.join(physicalBase, 'remote');
+      if (p.equals(remote, source) ||
+          p.isWithin(remote, source) ||
+          p.isWithin(source, remote)) {
+        LoggerService.warning('Origem e pasta de transferência sobrepostas.');
+        return null;
+      }
 
-    if (entityType == FileSystemEntityType.file) {
-      return _copyFileToStaging(normalized, folderKey);
+      // Um arquivo parcial não deve aparecer como disponível para download.
+      work = await base.createTemp('.staging-');
+      final pending = p.join(work.path, 'pending');
+      final name = p.basename(normalized);
+      final target = p.join(folder.path, name);
+      if (type == FileSystemEntityType.file) {
+        await _copyFile(File(source), pending);
+      } else {
+        final tree = await Directory(pending).create();
+        await _copyDirectoryTree(Directory(source), tree);
+      }
+      if (await stagingDirectory(_transferBasePath, key) == null) return null;
+      await folder.create(recursive: true);
+      final existing = await FileSystemEntity.type(target, followLinks: false);
+      if (existing != FileSystemEntityType.notFound && existing != type) {
+        return null;
+      }
+      if (type == FileSystemEntityType.file) {
+        await File(pending).rename(target);
+      } else {
+        Directory? previous;
+        if (existing == FileSystemEntityType.directory) {
+          previous = await Directory(target)
+              .rename(p.join(work.path, 'previous'));
+        }
+        try {
+          await Directory(pending).rename(target);
+        } on Object {
+          if (previous != null) {
+            final recovery = work;
+            work = null; // Se a restauração falhar, preserve a cópia anterior.
+            await previous.rename(target);
+            work = recovery;
+          }
+          rethrow;
+        }
+      }
+      return p.posix.join('remote', key, name);
+    } on FileSystemException catch (e, st) {
+      LoggerService.warning('Falha ao preparar transferência', e, st);
+      return null;
+    } finally {
+      if (work != null) {
+        try {
+          await work.delete(recursive: true);
+        } on FileSystemException {
+          LoggerService.warning(
+            'Falha ao limpar pasta de trabalho da transferência.',
+          );
+        }
+      }
     }
-    if (entityType == FileSystemEntityType.directory) {
-      return _copyDirectoryToStaging(normalized, folderKey);
-    }
-
-    LoggerService.warning(
-      'TransferStagingService: backup path not found: $backupPath',
-    );
-    return null;
   }
 
-  Future<String?> _copyFileToStaging(
-    String normalizedFilePath,
-    String remoteKey,
-  ) async {
-    final source = File(normalizedFilePath);
-    if (!await source.exists()) {
-      LoggerService.warning(
-        'TransferStagingService: backup file not found: '
-        '$normalizedFilePath',
+  Future<void> _copyFile(File source, String path) async {
+    final before = await source.stat();
+    final copy = await source.copy(path);
+    final after = await source.stat();
+    if (before.size != after.size ||
+        before.modified != after.modified ||
+        await copy.length() != before.size) {
+      throw const FileSystemException(
+        'Arquivo alterado durante a transferência.',
       );
-      return null;
     }
-
-    final baseName = p.basename(normalizedFilePath);
-    final relativePath = p.join('remote', remoteKey, baseName);
-    final destPath = p.join(_transferBasePath, relativePath);
-    final destDir = File(destPath).parent;
-
-    try {
-      if (!await destDir.exists()) {
-        await destDir.create(recursive: true);
-      }
-      await source.copy(destPath);
-      return p.join(relativePath).replaceAll(r'\', '/');
-    } on Object catch (e, st) {
-      LoggerService.warning(
-        'TransferStagingService: copy failed',
-        e,
-        st,
-      );
-      return null;
-    }
-  }
-
-  Future<String?> _copyDirectoryToStaging(
-    String normalizedDirPath,
-    String remoteKey,
-  ) async {
-    final sourceDir = Directory(normalizedDirPath);
-    if (!await sourceDir.exists()) {
-      LoggerService.warning(
-        'TransferStagingService: backup directory not found: '
-        '$normalizedDirPath',
-      );
-      return null;
-    }
-
-    final baseName = p.basename(normalizedDirPath);
-    final relativePath = p.join('remote', remoteKey, baseName);
-    final destRoot = Directory(p.join(_transferBasePath, relativePath));
-
-    try {
-      if (await destRoot.exists()) {
-        await destRoot.delete(recursive: true);
-      }
-      await destRoot.create(recursive: true);
-      await _copyDirectoryTree(sourceDir, destRoot);
-      return p.join(relativePath).replaceAll(r'\', '/');
-    } on Object catch (e, st) {
-      LoggerService.warning(
-        'TransferStagingService: directory copy failed',
-        e,
-        st,
-      );
-      return null;
-    }
+    // O prazo de download começa na cópia, mesmo para arquivos antigos.
+    await copy.setLastModified(_clock());
   }
 
   Future<void> _copyDirectoryTree(
@@ -120,10 +125,14 @@ class TransferStagingService implements ITransferStagingService {
       final name = p.basename(entity.path);
       final destPath = p.join(destination.path, name);
       if (entity is File) {
-        await entity.copy(destPath);
+        await _copyFile(entity, destPath);
       } else if (entity is Directory) {
         await Directory(destPath).create(recursive: true);
         await _copyDirectoryTree(Directory(entity.path), Directory(destPath));
+      } else {
+        throw const FileSystemException(
+          'Item não suportado na pasta de backup.',
+        );
       }
     }
   }
@@ -133,10 +142,9 @@ class TransferStagingService implements ITransferStagingService {
     String scheduleId, {
     String? remoteFolderKey,
   }) async {
-    final key = _remoteKey(scheduleId, remoteFolderKey);
-    final targetDir = Directory(
-      p.join(_transferBasePath, 'remote', key),
-    );
+    final key = remoteFolderKey ?? scheduleId;
+    final targetDir = await stagingDirectory(_transferBasePath, key);
+    if (targetDir == null) return;
     if (!await targetDir.exists()) {
       LoggerService.debug(
         'TransferStagingService: remote staging directory not found for cleanup: $key',
@@ -162,6 +170,7 @@ class TransferStagingService implements ITransferStagingService {
   Future<void> cleanupOldBackups({
     Duration maxAge = const Duration(hours: 24),
   }) async {
+    if (maxAge <= Duration.zero) throw ArgumentError.value(maxAge, 'maxAge');
     final remoteDir = Directory(p.join(_transferBasePath, 'remote'));
     if (!await remoteDir.exists()) {
       LoggerService.debug(
@@ -182,7 +191,11 @@ class TransferStagingService implements ITransferStagingService {
         if (entity is! Directory) {
           continue;
         }
-        final child = entity;
+        final child = await stagingDirectory(
+          _transferBasePath,
+          p.basename(entity.path),
+        );
+        if (child == null) continue;
         final newest = await RemoteStagingArtifactTtl.newestFileInTree(child);
         if (newest == null) {
           try {
@@ -206,6 +219,7 @@ class TransferStagingService implements ITransferStagingService {
           continue;
         }
         final bytes = await _directoryByteSize(child);
+        if (!await ttl.isDirectoryExpiredByNewestFile(child)) continue;
         await child.delete(recursive: true);
         removedDirs++;
         totalBytes += bytes;

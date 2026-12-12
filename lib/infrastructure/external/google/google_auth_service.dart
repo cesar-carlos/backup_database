@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:backup_database/core/constants/app_constants.dart';
+import 'package:backup_database/core/errors/failure_codes.dart';
 import 'package:backup_database/core/errors/google_drive_failure.dart';
 import 'package:backup_database/core/utils/logger_service.dart';
 import 'package:backup_database/domain/services/i_secure_credential_service.dart';
@@ -215,7 +216,7 @@ class GoogleAuthService {
       _tokenExpiration = tokenResponse.expirationDate;
       _cachedEmail = email;
 
-      LoggerService.info('Autenticação Google concluída: $_cachedEmail');
+      LoggerService.info('Autenticação Google concluída');
 
       return rd.Success(
         GoogleAuthResult(
@@ -225,11 +226,8 @@ class GoogleAuthService {
           expirationDate: _tokenExpiration,
         ),
       );
-    } on Object catch (e, stackTrace) {
-      LoggerService.error('Erro na autenticação Google', e, stackTrace);
-      return rd.Failure(
-        GoogleDriveFailure(message: _parseAuthError(e), originalError: e),
-      );
+    } on Object catch (e) {
+      return _safeAuthFailure(_parseAuthError(e), e);
     } finally {
       if (generation == _generation) _loginPending = false;
     }
@@ -333,7 +331,9 @@ class GoogleAuthService {
 
       return AccessTokenResponse.fromHttpResponse(response);
     } on Object catch (e) {
-      LoggerService.error('Erro ao trocar código por token', e);
+      LoggerService.warning(
+        'Falha na troca do código OAuth (${e.runtimeType})',
+      );
       rethrow;
     }
   }
@@ -395,13 +395,10 @@ class GoogleAuthService {
             .whenComplete(() => _headlessInitialization = null));
       }
     } on Object catch (e) {
-      return rd.Failure(
-        GoogleDriveFailure(
-          message:
-              'Não foi possível carregar a configuração Google do servidor. '
-              'Verifique o acesso ao armazenamento de credenciais.',
-          originalError: e,
-        ),
+      return _safeAuthFailure(
+        'Não foi possível carregar a configuração Google do servidor. '
+        'Verifique o acesso ao armazenamento de credenciais.',
+        e,
       );
     }
     if (!_isInitialized) {
@@ -439,13 +436,7 @@ class GoogleAuthService {
         GoogleDriveFailure(message: 'Nenhuma conta Google autenticada.'),
       );
     } on Object catch (e) {
-      LoggerService.error('Erro ao autenticar silenciosamente', e);
-      return rd.Failure(
-        GoogleDriveFailure(
-          message: 'Erro ao restaurar sessão: $e',
-          originalError: e,
-        ),
-      );
+      return _safeAuthFailure('Erro ao restaurar a sessão do Google.', e);
     }
   }
 
@@ -523,10 +514,22 @@ class GoogleAuthService {
           ],
         );
         LoggerService.warning(diagnostics.message);
+        final code = diagnostics.isInvalidGrant
+            ? FailureCodes.googleReauthorizationRequired
+            : switch (response.statusCode) {
+                408 ||
+                429 ||
+                >= 500 && < 600 => FailureCodes.googleOAuthTransient,
+                _ => null,
+              };
         return rd.Failure(
           GoogleDriveFailure(
+            code: code,
             message: diagnostics.isInvalidGrant
-                ? 'Autorização Google revogada ou expirada. Faça login novamente.'
+                ? 'O Google recusou a renovação do acesso (invalid_grant). '
+                      'Faça login novamente no Google Drive e teste a conexão. '
+                      'Se o erro voltar após sete dias, verifique se o projeto '
+                      'OAuth está em modo de teste.'
                 : 'Não foi possível renovar o acesso ao Google '
                       '(HTTP ${response.statusCode}). Tente novamente.',
           ),
@@ -570,12 +573,9 @@ class GoogleAuthService {
         ),
       );
     } on Object catch (e) {
-      LoggerService.error('Erro ao atualizar token', e);
-      return rd.Failure(
-        GoogleDriveFailure(
-          message: 'Falha ao renovar o acesso ao Google. Tente novamente.',
-          originalError: e,
-        ),
+      return _safeAuthFailure(
+        'Falha ao renovar o acesso ao Google. Tente novamente.',
+        e,
       );
     }
   }
@@ -642,12 +642,7 @@ class GoogleAuthService {
         ),
       );
     } on Object catch (e) {
-      return rd.Failure(
-        GoogleDriveFailure(
-          message: 'Erro ao obter informações do usuário: $e',
-          originalError: e,
-        ),
-      );
+      return _safeAuthFailure('Erro ao obter informações da conta Google.', e);
     }
   }
 
@@ -777,7 +772,7 @@ class GoogleAuthService {
     _tokenExpiration = expirationDate;
     _tokenSnapshot = Map<String, dynamic>.of(credentials);
 
-    LoggerService.debug('Credenciais Google carregadas: $_cachedEmail');
+    LoggerService.debug('Credenciais Google carregadas');
   }
 
   Future<void> _clearStoredCredentials() async {
@@ -815,7 +810,26 @@ class GoogleAuthService {
     LoggerService.debug('Credenciais Google removidas');
   }
 
-  String _parseAuthError(dynamic e) {
+  // Exceções de HTTP e de parsing podem conter a resposta ou a URL OAuth.
+  // Não encaminhe a exceção para os logs nem para a cadeia de diagnósticos.
+  rd.Result<T> _safeAuthFailure<T extends Object>(
+    String message,
+    Object error,
+  ) {
+    final transient =
+        error is TimeoutException ||
+        error is SocketException ||
+        error is http.ClientException;
+    LoggerService.warning('$message (${error.runtimeType})');
+    return rd.Failure(
+      GoogleDriveFailure(
+        message: message,
+        code: transient ? FailureCodes.googleOAuthTransient : null,
+      ),
+    );
+  }
+
+  String _parseAuthError(Object e) {
     final errorStr = e.toString().toLowerCase();
 
     if (errorStr.contains('user_cancelled') ||
@@ -839,7 +853,10 @@ class GoogleAuthService {
       return 'Tempo limite excedido. Tente novamente.';
     }
 
-    return 'Erro na autenticação Google: $e';
+    if (errorStr.contains('autorização offline')) {
+      return 'O Google não concedeu acesso offline. Autorize novamente o acesso.';
+    }
+    return 'Erro na autenticação Google. Verifique a configuração e tente novamente.';
   }
 
   void setCredentials(
@@ -851,6 +868,6 @@ class GoogleAuthService {
     _cachedAccessToken = accessToken;
     _cachedEmail = email;
     _cachedRefreshToken = refreshToken;
-    LoggerService.debug('Credenciais definidas manualmente para: $email');
+    LoggerService.debug('Credenciais Google definidas manualmente');
   }
 }

@@ -285,6 +285,7 @@ void main() {
     'large-cancel',
     'large',
     'rate',
+    'invalid-grant',
     'forbidden',
     'metadata-recovery',
     'restarted',
@@ -393,6 +394,12 @@ void main() {
           }
           posts++;
           expect(request.body, contains('stable-id'));
+          if (scenario == 'invalid-grant') {
+            throw const GoogleDriveFailure(
+              code: FailureCodes.googleReauthorizationRequired,
+              message: 'invalid_grant',
+            );
+          }
           if (scenario == 'forbidden' || (scenario == 'rate' && posts == 1)) {
             return _json({
               'error': {
@@ -466,6 +473,11 @@ void main() {
         } else if (scenario == 'recovery-missing') {
           expect(result.isError(), isTrue);
           expect(posts, 0);
+          expect(deleted, 0);
+        } else if (scenario == 'invalid-grant') {
+          final error = result.exceptionOrNull()! as GoogleDriveFailure;
+          expect(error.code, FailureCodes.googleReauthorizationRequired);
+          expect(posts, 1);
           expect(deleted, 0);
         } else if (scenario == 'forbidden') {
           expect(result.isError(), isTrue);
