@@ -1,0 +1,97 @@
+---
+description: "Projetar componentes compartilhados, tokens e acessibilidade do design system"
+alwaysApply: false
+---
+
+[Voltar ao índice de padrões](architectural_patterns.mdc)
+
+## 8. Design system e componentização (PR-C)
+
+Localização dos tokens: `lib/core/theme/tokens/` (barrel
+`lib/core/theme/tokens/tokens.dart`, reexportado por
+`lib/core/theme/theme.dart`). Tema semântico:
+`lib/core/theme/extensions/app_semantic_colors.dart` (`context.colors`
+é alias de `context.appSemanticColors`).
+
+### 8.1 Qual token usar quando
+
+| Objetivo | O quê usar |
+| --- | --- |
+| Espaçamento (números, `EdgeInsets`, gaps `SizedBox`) | `AppSpacing` |
+| Raio de borda / `BorderRadius` nomeado | `AppRadius` |
+| Profundidade visual (sombra: blur, offset) | `AppElevation` |
+| Duração de animação / transição de rota | `AppDuration` |
+| Curvas de animação | `AppCurves` |
+| Layout responsivo na janela (desktop redimensionável) | `AppBreakpoints` + extensão `AppBreakpointsX` em `BuildContext` |
+| Densidade informacional (multiplicador / alvo) | `AppDensity` (enum com campos) |
+| Tamanho mínimo de alvo clicável | `AppTargetSize` (desktop 32 / min 24) |
+| Ordem explícita em `Stack` / overlay | `AppZIndex` |
+| Cor de marca / identidade (fixa entre temas) | `AppPalette` |
+| Cor semântica (sucesso, erro, superfície, tema claro/escuro) | `context.colors` (ou `context.appSemanticColors`) |
+
+### 8.2 Composition over inheritance (`AppButton`)
+
+Evite explosão de flags (`isPrimary`, `isLoading`, `icon != null`) com
+`build()` ramificado. Prefira **slots** (`leading`, `trailing`) +
+**factory constructors** para casos canônicos.
+
+```dart
+// ❌ EVITAR — combinações implícitas via flags
+Button(child: icon != null ? Row(children: [Icon(icon), Text(label)]) : Text(label));
+
+// ✅ PREFERIR — slots + factories (`AppButton` em `widgets/atoms/`)
+AppButton.icon(icon: FluentIcons.add, label: 'Novo', onPressed: _onAdd);
+AppButton(leading: badge, label: 'Salvar', onPressed: _save);
+```
+
+### 8.3 `context.colors` vs `AppPalette`
+
+- **`context.colors`** (ThemeExtension `AppSemanticColors`): sucesso,
+  aviso, perigo, info, superfície, texto sobre superfície, divisores —
+  **sempre** para estados e feedback que devem acompanhar light/dark.
+- **`AppPalette`**: cores de **marca** e identidade estável (SGBD,
+  destinos, agendamento) quando o contrato visual é intencionalmente
+  o mesmo em ambos os temas.
+
+### 8.4 Doc-comment de nível Atomic Design
+
+Componentes públicos em `atoms/`, `molecules/` e `organisms/` devem declarar o
+nível no primeiro parágrafo do doc-comment, quando fizer sentido:
+
+- `/// **Atom**` — indivisível (ex.: `AppButton`, `AppCard`,
+  `AppTextField`, `EmptyState`).
+- `/// **Molecule**` — compõe átomos (ex.: campo com ações).
+- `/// **Organism**` — bloco de UI completo (ex.: `MessageModal`,
+  grids com toolbar).
+
+### 8.5 Novo widget: checklist composition-first (revisão de PR)
+
+- [ ] Dá para expressar como **filhos** / parâmetros `Widget?` em vez
+      de subclass?
+- [ ] Evita duplicar literais que já existem em `AppSpacing` /
+      `AppRadius` / `AppDuration`?
+- [ ] Cores de estado usam `context.colors`; identidade usa `AppPalette`
+      apenas quando aplicável?
+- [ ] Desktop: considerou `AppBreakpoints` / `LayoutBuilder` para
+      janela estreita?
+- [ ] Alvos clicáveis respeitam `AppTargetSize.minimum` onde couber?
+- [ ] Ações importantes têm `Semantics` (ou equivalente no controle
+      Fluent) quando o widget é só ícone ou ambíguo?
+
+### 8.6 Responsividade no desktop
+
+Mesmo em app **Windows-only**, janelas redimensionáveis exigem
+quebras de layout. Use `context.isCompactWindow` /
+`context.isMediumWindow` / `context.isWideWindow` (definições em
+`AppBreakpoints`) em vez de comparar larguras literais espalhadas.
+
+### 8.7 Acessibilidade mínima
+
+- **Alvo**: `AppButton` calcula a altura mínima conforme a densidade
+  via `InheritedAppDensity.resolve(context).targetSize`.
+  Mínimo a11y é `AppTargetSize.minimum` (24, WCAG 2.2 AA 2.5.8). Não
+  usar `androidTapTargetGuideline` (48) em app Windows desktop.
+- **Semântica**: `Semantics` em superfícies interativas custom
+  (cartão clicável, botão só ícone, empty state com ação).
+- **Contraste**: seguir WCAG (AA: 4.5:1 texto normal; 3:1 texto grande)
+  ao escolher combinações novas; validar em ambos os brilhos do tema.

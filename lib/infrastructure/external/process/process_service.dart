@@ -5,25 +5,14 @@ import 'dart:io';
 import 'package:backup_database/core/errors/failure.dart';
 import 'package:backup_database/core/utils/logger_service.dart';
 import 'package:backup_database/core/utils/tool_path_help.dart';
+import 'package:backup_database/domain/services/i_process_runner.dart';
 import 'package:path/path.dart' as path;
 import 'package:result_dart/result_dart.dart' as rd;
 
-class ProcessResult {
-  const ProcessResult({
-    required this.exitCode,
-    required this.stdout,
-    required this.stderr,
-    required this.duration,
-  });
-  final int exitCode;
-  final String stdout;
-  final String stderr;
-  final Duration duration;
+export 'package:backup_database/domain/services/i_process_runner.dart'
+    show ProcessResult;
 
-  bool get isSuccess => exitCode == 0;
-}
-
-class ProcessService {
+class ProcessService implements IProcessRunner {
   static const Duration _executableCacheTtl = Duration(minutes: 10);
 
   /// Limite máximo de bytes capturados por stream (stdout/stderr) por
@@ -100,6 +89,7 @@ class ProcessService {
   String _redactEnv(Map<String, String>? environment) =>
       redactEnvForLogging(environment);
 
+  @override
   Future<rd.Result<ProcessResult>> run({
     required String executable,
     required List<String> arguments,

@@ -2,280 +2,74 @@
 
 [![codecov](https://codecov.io/gh/cesar-carlos/backup_database/graph/badge.svg)](https://codecov.io/gh/cesar-carlos/backup_database)
 
-Sistema de backup automatico para Windows com suporte a SQL Server, Sybase SQL
-Anywhere, PostgreSQL e Firebird.
+Aplicativo para Windows x64 que agenda backups de SQL Server, Sybase SQL Anywhere,
+PostgreSQL e Firebird. Permite comprimir e verificar backups, definir retenção por
+destino e receber notificações por e-mail.
 
-## Visao geral
+[Baixar instalador](https://github.com/cesar-carlos/backup_database/releases) ·
+[Guia de instalação](docs/install/installation_guide.md) ·
+[Documentação completa](docs/README.md)
 
-O produto cobre:
+## Primeiro backup
 
-- execucao local ou remota em modo `server` e `client`
-- backups agendados com compressao, verificacao e retencao
-- destinos locais e remotos
-- notificacoes por e-mail
-- instalacao opcional como servico do Windows
+1. Confira os [requisitos do Windows e do banco](docs/requirements.md).
+   Instale as ferramentas do banco na máquina que executará os backups.
+2. Escolha **Modo servidor** para executar backups nesta máquina ou
+   **Modo cliente** para administrar um servidor já configurado.
+3. No servidor, abra **Verificar Dependências** no menu Iniciar e confira o
+   [PATH](docs/path_setup.md). Para PostgreSQL, valide também as ferramentas
+   específicas do tipo de backup.
+4. Cadastre e teste a conexão com o banco. Configure uma pasta local, FTP/FTPS,
+   Google Drive, Dropbox ou Nextcloud/WebDAV como destino.
+5. Em **Agendamentos**, associe o banco e os destinos, defina a recorrência e
+   execute uma vez manualmente. Confira o histórico e o arquivo em cada destino.
+6. Teste a restauração em um ambiente isolado antes de depender da rotina.
 
-## Bancos suportados
+Se um destino falhar, confira quais cópias chegaram antes de repetir a execução.
+O [guia de operação](docs/operations/server_and_transfers.md) explica como o
+resultado de cada envio afeta a retenção e a limpeza dos temporários.
 
-- SQL Server via `sqlcmd`
-- Sybase SQL Anywhere via `dbisql` e `dbbackup`
-- PostgreSQL via `psql`, `pg_basebackup`, `pg_verifybackup`, `pg_dump` e `pg_restore`
-- Firebird via `gbak`, `nbackup`, `gstat` e `isql`
+## Execução no Windows
 
-Observacao: o suporte por banco nao depende apenas da UI; o codigo atual inclui
-camadas de configuracao, repositorio, estrategia e execucao para os quatro
-SGBDs.
+Sem serviço instalado, a interface do servidor executa os agendamentos.
+Para executar sem uma sessão aberta, selecione **Iniciar com o Windows** na
+instalação do servidor ou use **Instalar como Serviço do Windows** depois.
+Com o serviço registrado, a interface administra o executor mesmo quando ele
+está parado. Consulte [interface e serviço](docs/architecture/service-interface.md).
 
-## Destinos suportados
+| Tarefa | Onde consultar |
+| --- | --- |
+| Iniciar por linha de comando, localizar logs e conferir o serviço | [Instalação e diagnóstico](docs/install/installation_guide.md) |
+| Configurar avisos | [E-mail via SMTP ou OAuth](docs/email/guia_funcionamento_notificacoes_email_smtp_oauth.md) |
+| Atualizar uma instalação | [Atualização automática](docs/install/auto_update_setup.md) e [migração para WinSW](docs/install/winsw_migration.md) |
 
-- pasta local
-- FTP/FTPS
-- Google Drive
-- Dropbox
-- Nextcloud/WebDAV
+## Desenvolvimento
 
-## Requisitos do sistema
-
-- Windows 8 ou superior
-- Windows Server 2012 ou superior
-- arquitetura x64
-- permissao de administrador para instalacao e configuracao do ambiente
-- Visual C++ Redistributable 2015-2022 (x64), instalado automaticamente quando necessario
-
-Dependencias por banco e limites por versao do Windows: veja [requisitos](docs/requirements.md).
-Operacao, retencao e transferencias: veja [guia operacional](docs/operations/server_and_transfers.md).
-
-## Instalacao
-
-Baixe o instalador na pagina de releases:
-
-- [Releases](https://github.com/cesar-carlos/backup_database/releases)
-
-O instalador oferece dois modos:
-
-- `Server Mode`: esta maquina executa backups e pode aceitar clientes remotos
-- `Client Mode`: esta maquina conecta a um servidor remoto existente
-
-Guias relacionados:
-
-- [Guia de instalacao](docs/install/installation_guide.md)
-- [Requisitos](docs/requirements.md)
-- [Configuracao do PATH](docs/path_setup.md)
-
-## Configuracao
-
-### Ambiente de desenvolvimento
-
-Use Flutter **3.50.0**, com Dart **3.14.0** incluido no SDK, conforme os
-workflows. Preparacao, geracao de codigo, compatibilidade dos pacotes e
-validacao: [guia de desenvolvimento](docs/onboarding/development.md).
-
-Para rodar o projeto com `flutter run`, use o `.env` na raiz do repositorio e
-o `.env.example` como base.
-
-Arquivos auxiliares:
-
-- `.env`
-- `.env.example`
-- `.env.server`
-- `.env.client`
-
-Exemplos de variaveis uteis em desenvolvimento:
-
-```env
-SINGLE_INSTANCE_ENABLED=true
-SINGLE_INSTANCE_LOCK_FALLBACK_MODE=fail_safe
-UI_SCHEDULER_FALLBACK_MODE=fail_open
-DEBUG_APP_MODE=server
-FTP_IT_HOST=
-FTP_IT_PORT=21
-FTP_IT_USER=
-FTP_IT_PASS=
-FTP_IT_REMOTE_PATH=
-```
-
-### Maquina instalada
-
-Na instalacao Windows, a configuracao ativa fica em:
-
-```text
-C:\ProgramData\BackupDatabase\config\.env
-```
-
-Esse arquivo tem precedencia sobre o `.env` empacotado no aplicativo.
-
-Para auto update, a variavel principal e:
-
-```env
-AUTO_UPDATE_FEED_URL=https://raw.githubusercontent.com/cesar-carlos/backup_database/main/appcast.xml
-```
-
-Guias relacionados:
-
-- [Auto update](docs/install/auto_update_setup.md)
-- [Teste do auto update](docs/install/testing_auto_update.md)
-- [Notificacoes por e-mail](docs/email/guia_funcionamento_notificacoes_email_smtp_oauth.md)
-
-## Uso rapido
-
-Fluxo minimo:
-
-1. instalar a aplicacao
-2. verificar dependencias externas
-3. configurar uma conexao de banco
-4. configurar um destino
-5. criar um agendamento
-6. executar um backup manual antes de confiar no agendamento
-
-Para validar o ambiente apos a instalacao, use o atalho `Verificar
-Dependencias` no menu Iniciar ou rode:
+O projeto usa Flutter 3.50.0 com Dart 3.14.0. Consulte o
+[guia de desenvolvimento](docs/onboarding/development.md) para preparar o SDK,
+o Visual Studio e o ambiente de testes. Na raiz do repositório, em PowerShell, execute
 
 ```powershell
-powershell -ExecutionPolicy Bypass -File "C:\Program Files\Backup Database\tools\check_dependencies.ps1"
-```
-
-## Linha de comando
-
-```bash
-backup_database.exe --schedule-id=<schedule_id>
-backup_database.exe --minimized
-backup_database.exe --mode=server
-backup_database.exe --mode=client
-```
-
-## Windows Service
-
-O produto pode rodar como servico do Windows.
-
-Fluxo recomendado:
-
-1. instale o aplicativo
-2. configure bancos, destinos e agendamentos
-3. use o atalho `Instalar como Servico do Windows` criado pelo instalador
-4. valide os logs em `C:\ProgramData\BackupDatabase\logs\`
-
-Se precisar do fluxo manual, use como referencia os scripts em `installer/`,
-principalmente `installer/install_service.ps1`. Ele configura parametros e
-variaveis necessarias para o WinSW. A migracao preserva registros NSSM existentes; veja [migracao WinSW](docs/install/winsw_migration.md).
-
-Observacoes importantes:
-
-- o servico e configurado para `LocalSystem` por padrao
-- auto update silencioso em modo servico so e suportado para
-  servicos WinSW com token administrativo (incluindo contas customizadas)
-- uma conta customizada sem token administrativo exige atualizacao manual
-- o servico e opcional: sem ele, a interface executa os backups localmente;
-  com ele registrado, a interface administra o executor sem iniciar outro
-  scheduler, inclusive entre sessoes Terminal Server
-
-Detalhes: [separacao entre interface e servico](docs/architecture/service-interface.md).
-
-## Estrutura de dados em ProgramData
-
-```text
-C:\ProgramData\BackupDatabase\
-  config\
-    .env
-  logs\
-  staging\
-    updates\
-  database.db
-```
-
-## Documentacao
-
-- [Indice da pasta docs](docs/README.md)
-- [ADRs](docs/adr/README.md)
-- [Visao geral da arquitetura](docs/onboarding/architecture_overview.md)
-- [Execucao remota / protocolo](docs/onboarding/execucao_remota.md)
-- [Adicionar um novo SGBD](docs/onboarding/adicionar_sgbd.md)
-- [Design system](docs/onboarding/design_system.md)
-
-## Testes
-
-Unitarios e widgets (na raiz):
-
-```bash
+flutter pub get
+if (-not (Test-Path .env)) { Copy-Item .env.example .env }
+dart run build_runner build --delete-conflicting-outputs
+flutter analyze
 flutter test test/unit test/widget --reporter compact
 ```
 
-Cobertura:
+Use `flutter run -d windows` em um ambiente de teste. A aplicação pode iniciar
+agendamentos existentes. Execute testes e build do Windows em sequência no
+mesmo checkout. Os [testes visuais do Widgetbook](widgetbook/README.md) são separados.
 
-```bash
-flutter test test/unit test/widget --coverage
-python scripts/coverage.py
-python scripts/coverage.py --fail-under 70
-```
+- [Arquitetura](docs/onboarding/architecture_overview.md) e [decisões técnicas](docs/adr/README.md)
+- [Scripts e cobertura](scripts/README.md) e [testes de integração](test/scripts/README.md)
+- [Gerar o instalador](installer/README.md) e [publicar uma versão](docs/install/release_guide.md)
 
-Integracao local:
+## Suporte e licença
 
-```bash
-python test/scripts/run_integration_tests.py
-python test/scripts/run_ftp_integration_tests.py
-```
+Ao [abrir uma issue](https://github.com/cesar-carlos/backup_database/issues),
+informe versão, modo de execução, etapa e erro. Revise os
+[cuidados com logs e credenciais](docs/security/logging-and-secrets.md)
+antes de anexar arquivos. Não compartilhe senhas, tokens, chaves privadas ou o `.env`.
 
-No GitHub Actions:
-
-- `Test` executa analise estatica, testes unitarios e de widgets
-- `Integration Tests (Self-Hosted)` cobre cenarios de integracao manual/workflow
-
-Os goldens do [Widgetbook](widgetbook/README.md) precisam de execucao separada.
-O [guia de desenvolvimento](docs/onboarding/development.md) descreve tambem o
-smoke nativo de janela/bandeja e a integracao FTP local. Nao execute testes e
-build Windows simultaneamente no mesmo checkout.
-
-## Build
-
-Recomendado (sincroniza icones do exe/bandeja, versao e instalador):
-
-```bash
-python installer/build_installer.py
-```
-
-Manual:
-
-```bash
-dart run flutter_launcher_icons
-flutter build windows --release
-python installer/build_installer.py
-```
-
-Artefatos principais:
-
-- `build/windows/x64/runner/Release/backup_database.exe`
-- `installer/dist/BackupDatabase-Setup-<versao>.exe`
-- `installer/dist/BackupDatabase-Setup-<versao>.exe.sha256`
-
-Para publicar uma release:
-
-- [Guia de release](docs/install/release_guide.md)
-
-## Arquitetura
-
-O projeto segue Clean Architecture com organizacao por camada.
-
-Camadas principais:
-
-- `domain`
-- `application`
-- `infrastructure`
-- `presentation`
-- `core`
-
-Referencias:
-
-- [ADR-004: ports genericos por SGBD](docs/adr/004-generic-hexagonal-ports-sgbds.md)
-- [ADR-005: organizacao layer-first](docs/adr/005-layer-first-code-organization.md)
-
-## Suporte
-
-- [Issues](https://github.com/cesar-carlos/backup_database/issues)
-- [Protecao de credenciais e compartilhamento de logs](docs/security/logging-and-secrets.md)
-- [Procedimento de troca da chave de licenciamento](docs/security/license-key-rotation.md)
-
-Nao anexe senhas, tokens, chaves privadas ou arquivos de configuracao completos
-em issues. Os filtros de logs nao substituem a revisao do material compartilhado.
-
-## Licenca
-
-Licenca MIT. Veja [LICENSE](LICENSE).
+[Licença MIT](LICENSE)

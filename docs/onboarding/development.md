@@ -29,6 +29,12 @@ dart run build_runner build --delete-conflicting-outputs
 flutter run -d windows
 ```
 
+Para alternar entre os modos em depuração, defina `DEBUG_APP_MODE=server`
+ou `DEBUG_APP_MODE=client` no `.env` da raiz e reinicie a aplicação.
+Os argumentos `--mode=server` e `--mode=client` têm precedência sobre essa
+variável. Consulte o [guia de instalação](../install/installation_guide.md)
+para localizar a configuração da máquina instalada.
+
 O aplicativo real pode iniciar agendamentos configurados. Para testar apenas
 janela e bandeja, use o smoke isolado descrito abaixo.
 
@@ -61,14 +67,20 @@ Execute sequencialmente no mesmo checkout: testes e build Windows escrevem
 o manifesto de assets nativos e podem interferir entre si se rodarem juntos.
 
 ```powershell
+dart tools/check_project_rules.dart
 dart format --output=none --set-exit-if-changed lib test tools
 flutter analyze
 dart run tools/generate_tokens.dart --check
 dart run tools/design_system_guard.dart --fail-on-findings --enforce-target-size
-py -3 scripts/scan_encoding.py
+python scripts/scan_encoding.py
 flutter test test/unit test/widget --reporter compact
 flutter build windows --release
 ```
+
+O verificador de [regras](../../.cursor/rules/README.md) usa os pacotes de
+desenvolvimento da raiz. No Windows, se apenas o launcher do Python estiver
+disponível, substitua `python` por `py -3`. Nos testes de bloqueio entre
+processos, a seleção entre os dois é automática.
 
 O lint deve terminar sem erros, warnings ou diagnosticos informativos,
 como exigido pelo CI. Os testes do Widgetbook precisam ser executados

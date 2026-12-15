@@ -45,8 +45,16 @@ flowchart TB
 | `infrastructure` | sim | nao | sim | nao |
 | `presentation` | sim | sim | nao | sim |
 
-Detalhe normativo: `.cursor/rules/clean_architecture.mdc` e
-`project_specifics.mdc` (regras do repositorio).
+O [verificador](../../tools/check_project_rules.dart) aplica a matriz às
+diretivas Dart das quatro camadas. Execute `dart tools/check_project_rules.dart`
+na raiz. Veja as [regras de arquitetura](../../.cursor/rules/clean_architecture.mdc)
+e de [operação](../../.cursor/rules/project_specifics.mdc).
+
+Os providers recebem [contratos de operações remotas](../../lib/domain/services/remote_operations.dart).
+Os tipos ficam em `lib/domain/entities/remote/` e a infraestrutura traduz as
+mensagens do protocolo. O [BootRuntime](../../lib/core/di/boot_runtime.dart)
+reúne as dependências concretas usadas antes do registro no GetIt ou ao
+encerrar parcialmente o aplicativo.
 
 ## Onde aprofundar
 

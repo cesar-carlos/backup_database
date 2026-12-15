@@ -33,6 +33,9 @@ jobs:
       - name: Install dependencies
         run: flutter pub get
 
+      - name: Verify project rules and layer dependencies
+        run: dart tools/check_project_rules.dart
+
       - name: Install native desktop build dependencies
         run: |
           sudo apt-get update

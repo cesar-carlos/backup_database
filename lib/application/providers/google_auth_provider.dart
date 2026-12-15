@@ -1,5 +1,5 @@
 import 'package:backup_database/application/providers/oauth_provider_base.dart';
-import 'package:backup_database/infrastructure/external/google/google_auth_service.dart';
+import 'package:backup_database/domain/services/i_google_auth_service.dart';
 
 class GoogleOAuthConfig {
   const GoogleOAuthConfig({
@@ -34,7 +34,7 @@ class GoogleAuthProvider
         signOutService: _authService.signOut,
       );
 
-  final GoogleAuthService _authService;
+  final IGoogleAuthService _authService;
 
   static const _oauthConfigKey = 'google_oauth_config';
 

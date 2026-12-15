@@ -6,6 +6,7 @@ import 'package:backup_database/application/services/service_health_checker.dart
 import 'package:backup_database/core/config/environment_loader.dart';
 import 'package:backup_database/core/config/single_instance_config.dart';
 import 'package:backup_database/core/core.dart';
+import 'package:backup_database/core/di/boot_runtime.dart';
 import 'package:backup_database/core/di/service_locator.dart'
     as service_locator;
 import 'package:backup_database/core/exit_codes.dart';
@@ -20,8 +21,6 @@ import 'package:backup_database/domain/services/i_single_instance_service.dart';
 import 'package:backup_database/domain/services/i_socket_server_lifecycle.dart';
 import 'package:backup_database/domain/services/i_temporary_backup_cleanup_scheduler.dart';
 import 'package:backup_database/domain/services/i_windows_service_event_logger.dart';
-import 'package:backup_database/infrastructure/external/process/process_service.dart';
-import 'package:backup_database/infrastructure/external/system/single_instance_service.dart';
 import 'package:backup_database/presentation/boot/app_cleanup.dart';
 import 'package:backup_database/presentation/boot/bootstrap_config.dart';
 import 'package:backup_database/presentation/boot/scheduled_backup_executor.dart';
@@ -141,7 +140,7 @@ class ServiceModeInitializer {
         step: _ServiceBootstrapStep.checkSingleInstance.oneBased,
         label: 'Verificando single instance global',
         action: () async {
-          singleInstanceService = SingleInstanceService();
+          singleInstanceService = BootRuntime.instance;
           final isFirstServiceInstance = await singleInstanceService!
               .checkAndLock(isServiceMode: true);
           if (!isFirstServiceInstance) {
@@ -193,7 +192,7 @@ class ServiceModeInitializer {
             onRunSchedule: (id) async {
               // IPC listens before recovery is finished. Do not let an early
               // Task Scheduler command race stale-history reconciliation.
-              if (SingleInstanceService().ipcService.scheduler == null) {
+              if (BootRuntime.scheduler == null) {
                 return ScheduledBackupExitCode.genericFailure;
               }
               return ScheduledBackupExecutor.execute(id);
@@ -259,7 +258,7 @@ class ServiceModeInitializer {
             startSocketServer: socketLifecycle.start,
             logInfo: LoggerService.info,
           );
-          SingleInstanceService().ipcService.scheduler = schedulerService;
+          BootRuntime.scheduler = schedulerService;
         },
       );
 
@@ -272,7 +271,7 @@ class ServiceModeInitializer {
             autoUpdateService: autoUpdateService!,
             accountProbe: ServiceAccountProbe(
               serviceName: _serviceName,
-              processService: service_locator.getIt<ProcessService>(),
+              processService: BootRuntime.processRunner,
             ),
             beforeInstallHook: AppCleanup.prepareForInstall,
             isBackupRunning: () => schedulerService!.isExecutingBackup,

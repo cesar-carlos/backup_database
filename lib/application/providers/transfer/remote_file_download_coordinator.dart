@@ -6,7 +6,7 @@ import 'package:backup_database/core/constants/socket_config.dart';
 import 'package:backup_database/core/errors/failure.dart';
 import 'package:backup_database/core/services/temp_directory_service.dart';
 import 'package:backup_database/core/utils/logger_service.dart';
-import 'package:backup_database/infrastructure/socket/client/connection_manager.dart';
+import 'package:backup_database/domain/services/remote_operations.dart';
 import 'package:path/path.dart' as p;
 import 'package:result_dart/result_dart.dart' as rd;
 
@@ -32,7 +32,7 @@ class RemoteFileDownloadCoordinator {
     required this._ui,
   });
 
-  final ConnectionManager _connectionManager;
+  final IRemoteFiles _connectionManager;
   final TempDirectoryService _tempDirectoryService;
   final RemoteFileDestinationUploader _uploader;
   final RemoteFileTransferUiHooks _ui;

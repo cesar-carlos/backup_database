@@ -1,12 +1,12 @@
 import 'package:backup_database/application/providers/async_state_mixin.dart';
 import 'package:backup_database/domain/entities/connection/connected_client.dart';
-import 'package:backup_database/infrastructure/socket/server/socket_server_service.dart';
+import 'package:backup_database/domain/services/i_client_administration.dart';
 import 'package:flutter/foundation.dart';
 
 class ConnectedClientProvider extends ChangeNotifier with AsyncStateMixin {
   ConnectedClientProvider(this._server);
 
-  final SocketServerService _server;
+  final IClientAdministration _server;
 
   List<ConnectedClient> _clients = [];
 

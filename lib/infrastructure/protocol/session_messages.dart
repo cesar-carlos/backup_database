@@ -1,8 +1,11 @@
 import 'dart:convert';
 
+import 'package:backup_database/domain/entities/remote/session.dart';
 import 'package:backup_database/infrastructure/protocol/message.dart';
 import 'package:backup_database/infrastructure/protocol/message_types.dart';
 import 'package:backup_database/infrastructure/protocol/response_envelope.dart';
+
+export 'package:backup_database/domain/entities/remote/session.dart';
 
 /// Constroi um `sessionRequest` (cliente -> servidor) sem payload.
 ///
@@ -82,30 +85,6 @@ bool isSessionRequestMessage(Message message) =>
 
 bool isSessionResponseMessage(Message message) =>
     message.header.type == MessageType.sessionResponse;
-
-/// Snapshot tipado da sessao do cliente conforme o servidor.
-///
-/// Util para cliente exibir info de diagnostico, correlacionar com
-/// logs de suporte e detectar mudanca de identidade apos reconexao.
-class ServerSession {
-  const ServerSession({
-    required this.clientId,
-    required this.isAuthenticated,
-    required this.host,
-    required this.port,
-    required this.connectedAt,
-    required this.serverTimeUtc,
-    this.serverId,
-  });
-
-  final String clientId;
-  final bool isAuthenticated;
-  final String host;
-  final int port;
-  final DateTime connectedAt;
-  final DateTime serverTimeUtc;
-  final String? serverId;
-}
 
 /// Le o payload de `sessionResponse` em snapshot tipado.
 ///

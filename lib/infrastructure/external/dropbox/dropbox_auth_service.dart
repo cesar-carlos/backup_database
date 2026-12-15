@@ -4,6 +4,7 @@ import 'dart:io';
 import 'package:backup_database/core/constants/app_constants.dart';
 import 'package:backup_database/core/errors/dropbox_failure.dart';
 import 'package:backup_database/core/utils/logger_service.dart';
+import 'package:backup_database/domain/services/i_dropbox_auth_service.dart';
 import 'package:backup_database/domain/services/i_secure_credential_service.dart';
 import 'package:backup_database/infrastructure/external/oauth/oauth_config_store.dart';
 import 'package:backup_database/infrastructure/external/oauth/oauth_loopback_callback.dart';
@@ -13,38 +14,10 @@ import 'package:flutter/foundation.dart' show mapEquals;
 import 'package:result_dart/result_dart.dart' as rd;
 import 'package:uuid/uuid.dart';
 
-class DropboxAuthResult {
-  const DropboxAuthResult({
-    required this.accessToken,
-    required this.email,
-    this.refreshToken,
-    this.expirationDate,
-  });
+export 'package:backup_database/domain/services/i_dropbox_auth_service.dart'
+    show DropboxAuthResult;
 
-  factory DropboxAuthResult.fromJson(Map<String, dynamic> json) {
-    return DropboxAuthResult(
-      accessToken: json['accessToken'] as String,
-      refreshToken: json['refreshToken'] as String?,
-      email: json['email'] as String,
-      expirationDate: json['expirationDate'] != null
-          ? DateTime.parse(json['expirationDate'] as String)
-          : null,
-    );
-  }
-  final String accessToken;
-  final String? refreshToken;
-  final String email;
-  final DateTime? expirationDate;
-
-  Map<String, dynamic> toJson() => {
-    'accessToken': accessToken,
-    'refreshToken': refreshToken,
-    'email': email,
-    'expirationDate': expirationDate?.toIso8601String(),
-  };
-}
-
-class DropboxAuthService {
+class DropboxAuthService implements IDropboxAuthService {
   DropboxAuthService(
     this._secureCredentialService, {
     this.configurationStore,
@@ -55,6 +28,7 @@ class DropboxAuthService {
     this._dio,
   }) : _sessionLock = sessionLock ?? OAuthSessionLock();
 
+  @override
   final OAuthConfigStore? configurationStore;
   final Future<Map<String, dynamic>?> Function()? authorize;
   final Duration requestTimeout;
@@ -111,6 +85,7 @@ class DropboxAuthService {
 
   bool _isInitialized = false;
 
+  @override
   Future<void> initialize({
     required String clientId,
     String? clientSecret,
@@ -137,6 +112,7 @@ class DropboxAuthService {
     _isInitialized = true;
   }
 
+  @override
   Future<rd.Result<DropboxAuthResult>> signIn() async {
     if (_loginPending) {
       return const rd.Failure(
@@ -395,6 +371,7 @@ class DropboxAuthService {
     }
   }
 
+  @override
   Future<rd.Result<DropboxAuthResult>> signInSilently({
     bool forceRefresh = false,
   }) {
@@ -576,6 +553,7 @@ class DropboxAuthService {
     }
   }
 
+  @override
   Future<void> signOut() {
     final pending = _logoutInFlight;
     if (pending != null) {
@@ -605,10 +583,13 @@ class DropboxAuthService {
     _clearCache();
   }
 
+  @override
   bool get isSignedIn => _cachedAccessToken != null && _cachedEmail != null;
 
+  @override
   String? get currentUserEmail => _cachedEmail;
 
+  @override
   String? get accessToken => _cachedAccessToken;
 
   bool _isTokenExpired() {

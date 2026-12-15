@@ -2,7 +2,7 @@ import 'package:backup_database/application/providers/database_config_provider_b
 import 'package:backup_database/domain/entities/firebird_config.dart';
 import 'package:backup_database/domain/repositories/i_firebird_config_repository.dart';
 import 'package:backup_database/domain/repositories/i_schedule_repository.dart';
-import 'package:backup_database/infrastructure/external/process/tool_verification_service.dart';
+import 'package:backup_database/domain/services/i_tool_verification_service.dart';
 
 class FirebirdConfigProvider
     extends DatabaseConfigProviderBase<FirebirdConfig> {
@@ -15,7 +15,7 @@ class FirebirdConfigProvider
         scheduleRepository: scheduleRepository,
       );
 
-  final ToolVerificationService _toolVerificationService;
+  final IToolVerificationService _toolVerificationService;
 
   @override
   Future<void> verifyToolsOrThrow() async {

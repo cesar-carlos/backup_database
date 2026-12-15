@@ -1,5 +1,5 @@
 import 'package:backup_database/application/providers/oauth_provider_base.dart';
-import 'package:backup_database/infrastructure/external/dropbox/dropbox_auth_service.dart';
+import 'package:backup_database/domain/services/i_dropbox_auth_service.dart';
 
 class DropboxOAuthConfig {
   const DropboxOAuthConfig({required this.clientId, this.clientSecret});
@@ -31,7 +31,7 @@ class DropboxAuthProvider
         signOutService: _authService.signOut,
       );
 
-  final DropboxAuthService _authService;
+  final IDropboxAuthService _authService;
 
   static const _oauthConfigKey = 'dropbox_oauth_config';
 

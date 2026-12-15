@@ -1,89 +1,35 @@
 ---
-description: Index of available Cursor rules in this repo
-globs: ["**/*"]
+description: "Escopo, segurança e fluxo Git do Backup Database"
 alwaysApply: true
 ---
 
-# Rules Index
+# Backup Database
 
-## Behavioral Guardrails
+- Confira o estado do repositório e preserve alterações alheias à tarefa.
+  Consultas a Git, PRs e CI são permitidas. Limite a edição ao pedido.
+- Crie documentação, guias, changelogs ou exemplos avulsos apenas a pedido.
+  Preserve os ADRs aceitos e os caminhos citados por eles.
+- Nunca exponha credenciais, chaves privadas, tokens, conteúdo do `.env` ou
+  logs sem revisão. Use dados fictícios nos testes e exemplos.
+- Antes de criar repositórios, providers, serviços, integrações de banco ou
+  componentes compartilhados, consulte a seção aplicável de
+  [padrões arquiteturais](architectural_patterns.mdc). Leia só o módulo pertinente.
+  [AGENTS.md](../../AGENTS.md) orienta a escolha de skills disponíveis.
+- Valide o comportamento alterado e informe o que não pôde verificar.
+  Execute testes Flutter e build Windows em sequência no mesmo checkout.
 
-- ❌ Never commit, push, or create docs unless explicitly requested
-- ❌ Never create new git branches unless explicitly requested by the user
-- ✅ Prefer self-explanatory code via naming and structure
+## Git e publicação
 
-## Git workflow (must follow)
-
-These rules are about side effects on the repository. Read-only operations
-(`git status`, `git diff`, `git log`, `gh pr view`, `gh run view`, etc.) are
-always fine.
-
-### Branch creation
-
-- ❌ **Do NOT run `git checkout -b`, `git switch -c`, `git branch <name>`** or
-  any equivalent that creates a new local branch unless the user has clearly
-  asked for it (e.g. "create a branch", "open a PR", "make a feature branch").
-- ❌ Do not create a branch "to be safe" or "to follow the project's release
-  guide" without asking first. If the working tree is dirty on `main` and you
-  need to commit, **ask the user** whether to: (a) commit on `main`,
-  (b) create a branch + PR, or (c) stash and continue without committing.
-- ✅ When the user explicitly authorizes a branch, prefer the project's
-  existing naming convention (look at `git log --pretty=format:'%d' -20` to
-  spot patterns like `codex/...`, `feat/...`).
-
-### Commits and pushes
-
-- ❌ Never run `git commit`, `git push`, or `git push --force*` without
-  an explicit request from the user.
-- ❌ Never amend commits that are already pushed unless the user asks for
-  it (and warn about the force push that will be required).
-- ❌ Never run `git reset --hard`, `git clean -fdx`, `git rebase` (interactive
-  or otherwise) on the user's working tree without consent.
-- ✅ When the user asks to "save", "commit", "push", or "send to GitHub":
-  1. Run `git status` first and **only stage the files explicitly tied to
-     the current task** — never `git add -A` / `git add .` blindly. Untracked
-     files and modifications from other unrelated work must stay out.
-  2. Show the user what will be committed (`git diff --staged --stat`) before
-     creating the commit.
-  3. Follow the conventional commit style observed in `git log`.
-
-### Pull requests
-
-- ❌ Never open, close, merge, or rebase a PR (`gh pr create`, `gh pr merge`,
-  `gh pr close`) unless the user explicitly asks for that specific action.
-- ❌ Never run `gh pr merge --admin` (admin override of required checks)
-  without an explicit confirmation, even if the user previously asked to
-  merge. CI failures unrelated to the current PR must be flagged to the
-  user with options before bypassing checks.
-- ✅ Reading PR state (`gh pr view`, `gh pr checks`, `gh run view`) is
-  always allowed.
-
-### Working tree safety
-
-- ❌ Never delete or modify files outside the scope of the current task
-  (e.g. files the user is editing in another frente that show up in
-  `git status` but were not part of your work) without asking.
-- ✅ When restoring state with `git stash`, always `pop`/`apply` back at the
-  end so the user does not lose pending work.
-
-## Rules (single source of truth per topic)
-
-### Generic (reusable)
-
-- **`general_rules.mdc`**: core coding principles (readability, duplication, docs/comments policy)
-- **`clean_architecture.mdc`**: layer boundaries and dependency direction (generic)
-- **`coding_style.mdc`**: Dart language/style (naming, formatting, imports, modern Dart, logging, codegen)
-- **`null_safety.mdc`**: sound null-safety guidelines and patterns
-- **`solid_principles.mdc`**: SOLID principles with examples
-- **`flutter_widgets.mdc`**: widget construction/performance patterns (composition, const, lists, layout, theming tokens)
-- **`ui_ux_design.mdc`**: desktop UI/UX principles (Fluent vs Material policy, navigation, a11y, responsive desktop)
-- **`testing.mdc`**: unit/widget testing conventions (AAA, naming, isolation, mocking)
-
-### Project-specific (`backup_database`)
-
-- **`project_specifics.mdc`**: decisions specific to this repo (Clean Architecture + DDD, dependencies, desktop specifics)
-- **`architectural_patterns.mdc`**: consolidated DRY helpers and anti-patterns from audit waves (`RepositoryGuard`, `AsyncStateMixin`, `ByteFormat`, `_safeNotifierCall`, common bug recurrences), plus **§8 Design system** (tokens, `context.colors`, composition) and **§9 Hexagonal / generic SGBDs** (base repo, `GenericDatabaseBackupStrategy`, `registerSgbd`; ADR‑004). **Read this BEFORE adding new repositories, providers, orchestration services, or shared UI** to avoid reintroducing eliminated boilerplate.
-
-## Copying to other projects
-
-See `README.md` in this folder. Keep generic rules, and replace `project_specifics.mdc` + `architectural_patterns.mdc` (the latter is project-specific to the helpers in `lib/core/`, `lib/application/providers/`, and `lib/infrastructure/repositories/`).
+1. Crie branch somente a pedido, inclusive quando necessário para um PR
+   solicitado. Siga o padrão do repositório. Se houver mudanças em `main`
+   e o destino do commit for ambíguo, confirme onde salvar.
+2. Commit e push exigem pedidos explícitos. Confira `git status`, selecione
+   só as mudanças da tarefa e mostre `git diff --staged --stat` antes do
+   commit. Siga as mensagens convencionais do histórico.
+3. Não reescreva commits publicados, force push, faça rebase, descarte arquivos
+   ou use `reset --hard` e `clean -fdx` sem autorização específica. Avise sobre
+   a necessidade de force push antes de alterar um commit publicado.
+   Se usar stash temporário, restaure o trabalho e preserve o stash em caso de conflito.
+4. Abrir, fechar ou integrar um PR exige pedido para a ação correspondente.
+   Relate falhas de CI antes de contornar verificações. O uso de `--admin`
+   exige confirmação própria.

@@ -110,7 +110,7 @@ Varias secoes abaixo repetem tarefas (ex.: "Contrato Minimo", "Matriz de Disponi
 - (2026-04-19) M2.1 concluida: criado `RemoteExecutionRegistry` (`lib/infrastructure/socket/server/remote_execution_registry.dart`) e `ScheduleMessageHandler` refatorado para usar contexto por `runId` em vez dos 4 campos singleton. Bug TOCTOU entre `isExecutingBackup` e o set dos campos antigos foi fechado por defesa em profundidade do registry. 18 testes (10 novos do registry + 6 novos do handler + 2 originais preservados) + suite socket/ completa (69 testes) passam sem regressao.
 - (2026-04-19) M2.3 concluida: `runId` opcional adicionado a `backupProgress/Complete/Failed` no protocolo (backward-compat com servidor `v1`), populado pelo `ScheduleMessageHandler` a partir do `RemoteExecutionContext` e capturado pelo `ConnectionManager` no `_BackupProgressState`. Cobertura: 11 testes novos de protocolo + 3 testes novos do handler. Suite socket/ + protocol/ (112 testes) passa sem regressao. Pre-requisito para PR-2 (`getExecutionStatus(runId)`) e PR-3c (re-sync por reconexao).
 - (2026-04-19) M6.1 esqueleto entregue: criados golden tests do envelope JSON em `test/golden/protocol/` (17 fixtures + harness com modo `UPDATE_GOLDEN`). Cobre `authResponse`, schedule commands, `backupProgress/Complete/Failed` (v1 + v2 backward compat), `error`, `metricsRequest/Response`. Trava o contrato JSON contra mudancas acidentais e documenta a evolucao por commit/diff. README em `test/golden/protocol/README.md`. 129 testes passam (golden + protocol + socket).
-- (2026-04-19) M1.1, M1.2, M1.3 fechadas via ADRs em `docs/adr/`: [ADR-001](../adr/001-modelo-hibrido-scheduler.md) (modelo hibrido scheduler com `executionOrigin`), [ADR-002](../adr/002-transferencia-v1-streaming-sem-fileack.md) (transferencia `v1` sem `fileAck`), [ADR-003](../adr/003-versionamento-protocolo.md) (versionamento formal em dois niveis: wire + logico via `capabilities`). Indice em `docs/adr/README.md`. Decisoes que travavam PR-3 e PR-4 estao formalizadas e referenciaveis.
+- (2026-04-19) M1.1, M1.2, M1.3 fechadas via ADRs em `docs/adr/`: [ADR-001](../../adr/001-modelo-hibrido-scheduler.md) (modelo hibrido scheduler com `executionOrigin`), [ADR-002](../../adr/002-transferencia-v1-streaming-sem-fileack.md) (transferencia `v1` sem `fileAck`), [ADR-003](../../adr/003-versionamento-protocolo.md) (versionamento formal em dois niveis: wire + logico via `capabilities`). Indice em `docs/adr/README.md`. Decisoes que travavam PR-3 e PR-4 estao formalizadas e referenciaveis.
 - (2026-04-19) ADR-003 parcialmente implementado: criado `lib/infrastructure/protocol/protocol_versions.dart` (`kCurrentWireVersion`, `kCurrentProtocolVersion`, `isWireVersionSupported`); `BinaryProtocol.deserializeMessage` agora lanca `UnsupportedProtocolVersionException` (subclasse de `ProtocolException`) com versao recebida + lista de suportadas; `client_handler.dart` responde com `ErrorCode.unsupportedProtocolVersion` (novo codigo adicionado em `error_codes.dart`) e desconecta apos garantir flush via `whenComplete(disconnect)`; pendente apenas a exposicao por `getServerCapabilities` no PR-1. 5 testes novos (4 do parser + 1 e2e do client_handler validando errorCode + disconnect). 134 testes na suite protocolo+socket+golden, 0 regressao.
 - (2026-04-19) `getServerCapabilities` entregue (fecha M1.3 + abre M4.1): novos `MessageType.capabilitiesRequest/Response`; `lib/infrastructure/protocol/capabilities_messages.dart` com factories + `ServerCapabilities` snapshot tipado + `legacyDefault` para fallback graceful em servidor `v1`; `CapabilitiesMessageHandler` registrado no DI e roteado em `tcp_socket_server.dart` (sempre ativo, sem dependencias externas); `ConnectionManager.getServerCapabilities()` retorna `Result<ServerCapabilities>`; payload minimo do plano implementado (`protocolVersion`, `wireVersion`, 5 flags `supports*`, `chunkSize`, `compression`, `serverTimeUtc`); flags atuais refletem o codebase: `supportsRunId=true` (M2.3), `supportsResume=true`, demais `false`. Cobertura: 6 protocolo + 4 handler + 2 fixtures golden = 12 novos testes. 147 testes na suite, 0 regressao.
 - (2026-04-19) M5.4 entregue: `lib/infrastructure/protocol/payload_limits.dart` com mapa por `MessageType` (auth ~8KB, capabilities ~16KB, schedule commands ~4KB, scheduleList/fileList ~512KB, fileChunk ~global, etc.); `client_handler` rejeita early com `ErrorCode.payloadTooLarge` (novo codigo) + disconnect via `whenComplete` apos flush. Tipos desconhecidos caem no teto global (zero regressao). 8 testes novos (7 unit + 1 e2e); 155 testes na suite, 0 issue no analyze.
@@ -1794,18 +1794,18 @@ Sugestoes adicionais identificadas apos cruzamento entre o plano atual e o estad
 
 Sem decidir, PR-3 nao pode iniciar com seguranca.
 
-- M1.1 Fechar modelo de execucao do scheduler como **hibrido controlado**. *(ADR aceito em 2026-04-19: [ADR-001](../adr/001-modelo-hibrido-scheduler.md))*
+- M1.1 Fechar modelo de execucao do scheduler como **hibrido controlado**. *(ADR aceito em 2026-04-19: [ADR-001](../../adr/001-modelo-hibrido-scheduler.md))*
   - Introduzir `executionOrigin = local | remoteCommand` no pipeline.
   - `local` mantem upload do servidor para destinos legados (compat).
   - `remoteCommand` e server-first puro (sem upload no servidor).
   - Implementacao prevista em PR preparatorio + PR-3a (ver Notas de implementacao no ADR).
   - Ancora no plano: F2.0, F2.8, P0.3a.
-- M1.2 Fechar estrategia de transferencia para `v1` como **streaming sem `fileAck`**. *(ADR aceito em 2026-04-19: [ADR-002](../adr/002-transferencia-v1-streaming-sem-fileack.md))*
+- M1.2 Fechar estrategia de transferencia para `v1` como **streaming sem `fileAck`**. *(ADR aceito em 2026-04-19: [ADR-002](../../adr/002-transferencia-v1-streaming-sem-fileack.md))*
   - `MessageType.fileAck` continua no enum por compat de deserializacao mas nao e mais negociavel.
   - `capabilities.supportsChunkAck = false` em `v1`.
   - ACK/backpressure real reservado para `v2` condicionado a evidencia operacional.
   - Ancora no plano: PR-4 (escopo "Escolher estrategia explicita de fluxo").
-- M1.3 Cravar `protocolVersion` como contrato de compat formal. *(ADR aceito em 2026-04-19: [ADR-003](../adr/003-versionamento-protocolo.md))*
+- M1.3 Cravar `protocolVersion` como contrato de compat formal. *(ADR aceito em 2026-04-19: [ADR-003](../../adr/003-versionamento-protocolo.md))*
   - Dois niveis: `MessageHeader.version` (wire) + `capabilities.protocolVersion` (logico).
   - Politica oficial de compat: servidor aceita cliente `vN-1` por 2 ciclos; cliente degrada via `capabilities` em servidor antigo.
   - Validacao de wire version desconhecida com `errorCode = UNSUPPORTED_PROTOCOL_VERSION` em PR-1.
@@ -2016,4 +2016,3 @@ Ordem cronologica recomendada (assume PRs sequenciais):
 - 0 chamadas de cleanup local em `RemoteFileTransferProvider` apos PR-3a.
 - Tempo medio de aceite de `executeBackup` <= 200ms apos PR-2 (vs `backupExecutionTimeout` atual).
 - Cliente `v1` continua operacional contra servidor `v2`/`v3`/`v4` conforme matriz de compat.
-

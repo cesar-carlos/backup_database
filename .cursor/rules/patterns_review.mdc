@@ -1,0 +1,361 @@
+---
+description: "Revisar regressões recorrentes, nomenclatura e checklist de código"
+alwaysApply: false
+---
+
+[Voltar ao índice de padrões](architectural_patterns.mdc)
+
+## 5. Bugs recorrentes identificados na auditoria — não reintroduzir
+
+### 5.1. `result.fold((x) async { await ... })` sem `await` no fold
+
+```dart
+// ❌ BUG: o callback async NÃO é aguardado
+result.fold(
+  (success) async {
+    await someAsyncWork();   // roda em background, não bloqueia
+  },
+  (failure) => null,
+);
+return result;  // retorna antes do async work terminar
+```
+
+```dart
+// ✅ Correto: extraia e use await diretamente
+final value = result.getOrNull();
+if (value != null) {
+  await someAsyncWork();
+}
+return result;
+
+// ✅ OU: return result.fold(asyncCb, syncCb) — Dart auto-awaits no
+//    return de função `async` declarada como Future<T>
+return result.fold(
+  (success) async => doStuff(),
+  rd.Failure.new,
+);
+```
+
+### 5.2. Cast inseguro `failure as Failure`
+
+```dart
+// ❌ Pode crashar com Object não-Failure
+final f = failure as Failure;
+```
+
+```dart
+// ✅ Verifique explicitamente
+final message = failure is Failure ? failure.message : failure.toString();
+
+// ✅ Ou use helper estático
+final message = AsyncStateMixin.extractFailureMessage(failure);
+
+// ✅ Em repositórios, use _asFailure local helper
+Failure _asFailure(Object failure) {
+  if (failure is Failure) return failure;
+  return DatabaseFailure(message: failure.toString(), originalError: failure);
+}
+```
+
+### 5.3. Histórico em `running` esquecido após failure intermediário
+
+Quando um caminho de erro intermediário (ex.: falha de compressão,
+upload, ou validação pós-backup) retorna `rd.Failure(...)` sem antes
+atualizar o `BackupHistory.status` para `error`, o registro permanece em
+`running` indefinidamente até a próxima reconciliação. Sintoma na UI:
+backup "rodando" há horas que na verdade já tinha falhado.
+
+```dart
+// ✅ SEMPRE atualize o histórico antes de retornar Failure no meio do fluxo
+final finishedAt = DateTime.now();
+final failedHistory = backupHistory.copyWith(
+  status: BackupStatus.error,
+  errorMessage: 'Falha em XYZ: $msg',
+  finishedAt: finishedAt,
+  durationSeconds: finishedAt.difference(backupHistory.startedAt).inSeconds,
+);
+final updateResult = await _backupHistoryRepository
+    .updateHistoryAndLogIfRunning(
+      history: failedHistory,
+      logStep: LogStepConstants.someStep,
+      logLevel: LogLevel.error,
+      logMessage: msg,
+    );
+updateResult.fold(
+  (_) {},
+  (e) => LoggerService.warning('Erro ao atualizar histórico: $e'),
+);
+await _safeNotifyComplete(failedHistory);
+return rd.Failure(_asFailure(failure));
+```
+
+### 5.4. `Result.create` ignorado
+
+```dart
+// ❌ Falha de I/O em log fica invisível
+await _backupLogRepository.create(log);
+```
+
+```dart
+// ✅ Sempre fold ou propague
+final result = await _backupLogRepository.create(log);
+result.fold(
+  (_) {},
+  (e) => LoggerService.warning('Erro ao gravar log: $e'),
+);
+```
+
+### 5.5. Throttling frágil com módulo `% N`
+
+Este padrão tem **2 variantes** que aparecem em loops diferentes — ambas
+geram bugs em escala (pulam logs OU explodem em milhares de linhas
+duplicadas).
+
+#### Variante A: throttle temporal — pula logs
+
+```dart
+// ❌ Depende de tick exato cair no segundo múltiplo de N
+// (com checkInterval=2s, pula 10s e nunca dispara)
+if (elapsed.inSeconds % 10 == 0 && elapsed.inSeconds > 0) {
+  log('progresso');
+}
+```
+
+```dart
+// ✅ Use timestamp de último log
+var lastLog = startTime;
+const interval = Duration(seconds: 10);
+while (...) {
+  final now = DateTime.now();
+  if (now.difference(lastLog) >= interval) {
+    lastLog = now;
+    log('progresso');
+  }
+  await Future.delayed(checkInterval);
+}
+```
+
+#### Variante B: throttle por percentual — explode em milestones
+
+```dart
+// ❌ Em loops grandes (file transfer com 780k chunks), `percent.floor()`
+//    fica em 10 por ~7.800 iterações consecutivas — gera 7.800 linhas
+//    de log idênticas em cada milestone de 10%.
+final percent = (current / total * 100).floor();
+if (percent % 10 == 0) {
+  log('$percent%');
+}
+```
+
+```dart
+// ✅ Rastreie o último percentual logado e dispare só em incrementos
+var lastLoggedPercent = -1;
+for (final chunk in chunks) {
+  final percent = (current / total * 100).floor();
+  final isNewMilestone = percent >= lastLoggedPercent + 10;
+  if (isNewMilestone) {
+    log('$percent%');
+    lastLoggedPercent = percent;
+  }
+}
+```
+
+### 5.6. `failure.toString()` exibido ao usuário
+
+`Failure` instances têm um `toString()` que retorna `"Failure(message: ...,
+code: ...)"` — útil para debug, mas péssimo para o usuário final.
+
+```dart
+// ❌ Usuário vê "Failure(message: Backup falhou, code: BACKUP_FAILED)"
+await sendError(failure.toString());
+
+// ❌ Mesmo problema com fallback nullable
+error: failure?.toString() ?? 'fallback';
+```
+
+```dart
+// ✅ Extraia explicitamente .message com fallback
+String _failureMessage(Object? failure, {String fallback = 'Erro'}) {
+  if (failure == null) return fallback;
+  if (failure is Failure) {
+    return failure.message.isEmpty ? fallback : failure.message;
+  }
+  final str = failure.toString();
+  return str.isEmpty ? fallback : str;
+}
+
+// ✅ Em providers: use o helper estático do mixin
+final msg = AsyncStateMixin.extractFailureMessage(failure);
+```
+
+### 5.7. Send error padronizado em handlers de socket/protocolo
+
+Em handlers que respondem múltiplos tipos de erro com mesma estrutura:
+
+```dart
+// ❌ Repete a estrutura completa do envio em cada caminho de erro
+await sendToClient(
+  clientId,
+  createScheduleErrorMessage(requestId: requestId, error: 'msg 1'),
+);
+// ... mais 13 cópias com pequenas variações ...
+```
+
+### 5.8. `switch` com cases quase-idênticos → tabela estática
+
+Quando um `switch` tem N cases que diferem **só em dados** (constantes ou
+valores) e não em **comportamento**, prefira uma tabela estática.
+
+```dart
+// ❌ Switch com 3 cases idênticos exceto por feature/message
+switch (destination.type) {
+  case DestinationType.googleDrive:
+    if (!await _isFeatureAllowed('google_drive')) {
+      return rd.Failure(
+        ValidationFailure(message: 'Google Drive requer permissão...'),
+      );
+    }
+  case DestinationType.dropbox:
+    if (!await _isFeatureAllowed('dropbox')) {
+      return rd.Failure(
+        ValidationFailure(message: 'Dropbox requer permissão...'),
+      );
+    }
+  case DestinationType.nextcloud:
+    if (!await _isFeatureAllowed('nextcloud')) {
+      return rd.Failure(
+        ValidationFailure(message: 'Nextcloud requer permissão...'),
+      );
+    }
+  case DestinationType.local:
+  case DestinationType.ftp:
+    break;
+}
+```
+
+```dart
+// ✅ Tabela estática: O(1) lookup, adicionar caso novo = 1 entrada
+static const Map<DestinationType, _FeatureCheck> _checks = {
+  DestinationType.googleDrive: _FeatureCheck(
+    feature: 'google_drive',
+    message: 'Google Drive requer permissão...',
+  ),
+  DestinationType.dropbox: _FeatureCheck(
+    feature: 'dropbox',
+    message: 'Dropbox requer permissão...',
+  ),
+  DestinationType.nextcloud: _FeatureCheck(
+    feature: 'nextcloud',
+    message: 'Nextcloud requer permissão...',
+  ),
+  // local e ftp não requerem feature → omitidos do mapa
+};
+
+final check = _checks[destination.type];
+if (check == null) return const rd.Success(unit);  // sem requirement
+if (!await _isFeatureAllowed(check.feature)) {
+  return rd.Failure(ValidationFailure(message: check.message));
+}
+return const rd.Success(unit);
+```
+
+**Por quê**:
+- Adicionar um destino novo agora é uma entrada (1-3 linhas) em vez de
+  um `case` (5-10 linhas).
+- Open/Closed Principle: a função de validação não muda quando o
+  conjunto de checagens cresce.
+- O conjunto de "destinos sem requirement" fica explícito (omitidos do
+  mapa) em vez de ser implícito num `default` ou case vazio.
+
+**Quando NÃO usar**: se cada case tem **comportamento real diferente**
+(não só dados), o `switch` continua sendo a expressão correta — neste
+caso a clareza vale o boilerplate.
+
+```dart
+// ✅ Helper local centraliza o envio (e prepara o terreno para
+//    instrumentação futura: contar erros, adicionar correlation id,
+//    sanitizar mensagens, etc.)
+Future<void> _sendError(
+  String clientId,
+  int requestId,
+  String error,
+  SendToClient sendToClient,
+) {
+  return sendToClient(
+    clientId,
+    createScheduleErrorMessage(requestId: requestId, error: error),
+  );
+}
+```
+
+---
+
+## 6. Convenções de nomenclatura para novos helpers DRY
+
+Ao identificar um padrão duplicado em N+1 lugares, considere criar um
+helper. Convenções:
+
+- **Localização**:
+  - Helpers de domínio neutro (formatação, validação simples) → `lib/core/utils/`
+  - Helpers específicos de repositórios → `lib/infrastructure/repositories/`
+  - Helpers específicos de providers → `lib/application/providers/`
+- **Nomenclatura**:
+  - Classes utilitárias com construtor privado (`ByteFormat._()`,
+    `RepositoryGuard._()`)
+  - Mixins terminam em `Mixin` (`AsyncStateMixin`)
+  - Helpers específicos de uma classe começam com `_` e ficam dentro da
+    própria classe (`_safeNotifyComplete`, `_storePasswordOrThrow`)
+- **Documentação inline**:
+  - Doc-comment explicando **o problema que resolve** (não só "como usar")
+  - Exemplo de "antes" (anti-pattern) e "depois" (uso correto)
+  - Trade-offs conhecidos, se houver
+
+---
+
+## 7. Checklist final de revisão de código
+
+Ao revisar PR / commit que mexe em providers, repositórios ou serviços
+orquestradores, verifique:
+
+- [ ] Repositório novo usa `RepositoryGuard.run`/`runVoid` ?
+- [ ] Provider novo (com loading/error semânticos) usa `AsyncStateMixin` ?
+- [ ] Logs/exibições de tamanho usam `ByteFormat.format` (não
+      `_formatBytes` local) ?
+- [ ] Medições de tamanho de artefatos de backup usam
+      `BackupSizeCalculator` (não duplicar I/O de tamanho) ?
+- [ ] Remoção de parcial / espera de arquivo estável usam
+      `BackupArtifactUtils` (não duplicar `delete`/poll) ?
+- [ ] Cores de identidade (SGBD, destinos, marca) usam `AppPalette` (não
+      `Color(0x…)` solto) ?
+- [ ] Cores semânticas (sucesso/erro/superfície) usam
+      `context.appSemanticColors` / `AppSemanticColors` no tema ?
+- [ ] Verificação de write permission usa `DirectoryPermissionCheck`
+      (não probe-file manual) ?
+- [ ] Nenhum `failure as Failure` cast direto sem `is` antes ?
+- [ ] Nenhum `result.fold((x) async {...})` sem `await` no caller ?
+- [ ] Nenhum `failure.toString()` exibido ao usuário (extrair
+      `.message` via `_failureMessage` ou
+      `AsyncStateMixin.extractFailureMessage`) ?
+- [ ] Throttling de logs em loops grandes usa timestamp/percent
+      tracking, não `% N == 0` ?
+- [ ] Caminhos de erro intermediário em backup atualizam `BackupHistory`
+      para `error` antes de retornar `Failure` ?
+- [ ] Listas em providers são reassignadas imutavelmente
+      (`_list = [..._list, x]`) em vez de `_list.add(x)` ?
+- [ ] Chamadas best-effort a notifiers externos estão wrappadas em
+      `_safeXxxCall` helper ?
+- [ ] Handlers de socket/protocolo usam `_sendError` helper local em vez
+      de duplicar `sendToClient(clientId, createXxxErrorMessage(...))` ?
+- [ ] Novo repositório de **config SGBD** estende
+      `BaseDatabaseConfigRepository` (ou justifica implementação direta
+      com §9.1) ?
+- [ ] Nova **estratégia de backup** reutiliza `GenericDatabaseBackupStrategy`
+      + rules/enrichers (§9.2) em vez de duplicar validação no
+      orchestrator ?
+- [ ] Registro DI de fatia SGBD usa `registerSgbd` / padrão do §9.3 ?
+- [ ] Mudança em fluxo de **licenciamento** passa pela checklist
+      específica do §10.11 (forbidden keys no `.env` bundled,
+      `getCurrentLicense` vs `getStoredLicense`,
+      `RevocationCheckHelper.isRevokedSafe`, anti-rollback de CRL,
+      lockout/hash da senha admin, cache por `runId`, transação no
+      upsert) ?

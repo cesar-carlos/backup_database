@@ -1,58 +1,49 @@
-# Documentacao
+# Documentação do Backup Database
 
-Use este indice. Documento com data no nome e snapshot historico, nao
-contrato do produto. Contrato vivo de servidor/protocolo:
-`onboarding/execucao_remota.md`.
+## Instalar e operar
 
-## Comece por aqui
-
-| Objetivo | Documento |
+| Quero… | Consulte |
 | --- | --- |
-| Preparar SDK, dependencias e validar alteracoes | [Desenvolvimento](onboarding/development.md) |
-| Executar catalogo e testes visuais | [Widgetbook](../widgetbook/README.md) |
-| Entender interface, servico e Terminal Server | [Interface e executor](architecture/service-interface.md) |
-| Instalar e configurar a aplicacao | `install/installation_guide.md` |
-| Confirmar requisitos por ambiente e banco | `requirements.md` |
-| Ajustar PATH das ferramentas externas | `path_setup.md` |
-| Entender a arquitetura atual | `onboarding/architecture_overview.md` |
-| Protocolo socket e modo servidor | `onboarding/execucao_remota.md` |
-| Navegar pelas decisoes arquiteturais | `adr/README.md` |
-| Operar bandeja, retencao e transferencias | [Operacao do servidor](operations/server_and_transfers.md) |
-| Configurar o auto update | [Auto update](install/auto_update_setup.md) |
-| Gerar e publicar instalador | [Release](install/release_guide.md) |
-| Trocar a chave de licenciamento comprometida | [Rotacao de chave](security/license-key-rotation.md) |
-| Entender ocultacao de credenciais e compartilhar logs | [Seguranca dos logs](security/logging-and-secrets.md) |
+| Preparar o Windows e as ferramentas do banco | [Requisitos](requirements.md) · [Configurar o PATH](path_setup.md) |
+| Escolher o modo, instalar e testar o primeiro backup | [Guia de instalação](install/installation_guide.md) |
+| Executar sem sessão aberta ou administrar pelo Terminal Server | [Interface e serviço](architecture/service-interface.md) · [Migração para WinSW](install/winsw_migration.md) |
+| Investigar falhas de envio, retenção e downloads | [Operação do servidor e transferências](operations/server_and_transfers.md) |
+| Configurar notificações | [SMTP e OAuth](email/guia_funcionamento_notificacoes_email_smtp_oauth.md) |
+| Atualizar o aplicativo | [Configuração](install/auto_update_setup.md) · [Testes de atualização](install/testing_auto_update.md) |
+| Compartilhar um diagnóstico | [Logs e credenciais](security/logging-and-secrets.md) |
+| Substituir uma chave de licenciamento exposta | [Rotação da chave](security/license-key-rotation.md) |
 
-## Mapa das pastas
+## Consultar detalhes por banco
 
-| Pasta/arquivo | Papel |
+Os [requisitos](requirements.md) indicam quais executáveis instalar.
+Para investigar como o aplicativo gera e verifica os arquivos, consulte os guias por banco.
+
+- [SQL Server](analise_implementacao_sql_server.md)
+- [Sybase SQL Anywhere](analise_implementacao_sybase.md)
+- [PostgreSQL](analise_implementacao_postgresql.md)
+- Firebird — [limites das ferramentas](adr/014-firebird-cli-assumptions.md) e [teste operacional](notes/smoke_firebird_operacional.md)
+
+## Desenvolver, testar e publicar
+
+| Área | Referências |
 | --- | --- |
-| `install/` | Guias operacionais de instalacao, release e auto update |
-| `onboarding/` | Documentacao curta para quem vai mexer no codigo |
-| `adr/` | Decisoes arquiteturais aceitas (nao editar as accepted) |
-| `email/` | Fluxo de notificacoes SMTP e OAuth |
-| `ftp-server/` | Hardening e operacao de servidor FTP destino |
-| `security/` | Protecao de credenciais, limites dos logs e resposta a exposicoes |
-| `analise_implementacao_*.md` | Comportamento real das CLIs por banco |
-| `notes/` | Runbooks manuais ainda operacionais |
-| `notes/archive/` | Planos, auditorias e snapshots datados |
+| Ambiente local | [SDK, dependências, execução e validação](onboarding/development.md) |
+| Organização do código | [Arquitetura](onboarding/architecture_overview.md) · [Decisões arquiteturais](adr/README.md) |
+| Integrações | [Adicionar um SGBD](onboarding/adicionar_sgbd.md) · [Execução remota e protocolo](onboarding/execucao_remota.md) · [Licenciamento](onboarding/licenciamento.md) |
+| Interface | [Design system](onboarding/design_system.md) · [Teste do Mica no Windows](notes/smoke_windows_mica_m14.md) |
+| Distribuição | [Publicação e assinatura](install/release_guide.md) |
 
-## Regra pratica
+No repositório, consulte também os guias de [scripts](../scripts/README.md),
+[testes de integração](../test/scripts/README.md), [Widgetbook](../widgetbook/README.md)
+e [build do instalador](../installer/README.md). Essas pastas ficam fora de
+`docs/` e não acompanham a instalação do aplicativo.
 
-- Sem data no nome: referencia operacional viva (exceto ADRs, que sao
-  imutaveis depois de accepted).
-- Com data no nome: historico. Em `notes/` os caminhos originais de
-  planos citados por ADRs sao stubs; o texto completo esta em
-  `notes/archive/`.
+## Histórico e manutenção
 
-## Fontes de verdade
-
-Requisitos e PATH ficam somente em `requirements.md` e `path_setup.md`.
-SDK, compatibilidade de dependencias e verificacoes locais ficam em
-[Desenvolvimento](onboarding/development.md); comandos e limites dos goldens
-ficam no [Widgetbook](../widgetbook/README.md).
-O build do instalador e descrito em [installer/README.md](../installer/README.md);
-publicacao e assinatura ficam no guia de release. Os atalhos redundantes
-`installer/QUICK_START.md`, `install/requirements.md` e `install/path_setup.md`
-foram removidos. Os stubs de historico citados por ADRs permanecem para
-preservar essas referencias.
+- [Notas de operação](notes/README.md) reúne os roteiros manuais. Os planos e
+  auditorias datados estão no [arquivo histórico](notes/archive/README.md).
+- O [guia de proteção do servidor FTP](ftp-server/ftp_servidor_hardening_guia_2026-03-01.md)
+  registra o cenário de março de 2026. Para o comportamento atual do envio,
+  consulte [transferências](operations/server_and_transfers.md).
+- Preserve decisões aceitas e os caminhos antigos citados por elas. Registre
+  mudanças de decisão em um novo [ADR](adr/README.md).

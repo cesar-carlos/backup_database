@@ -6,7 +6,7 @@ import 'package:backup_database/domain/entities/schedule.dart';
 import 'package:backup_database/domain/repositories/i_backup_history_repository.dart';
 import 'package:backup_database/domain/repositories/i_schedule_repository.dart';
 import 'package:backup_database/domain/services/i_metrics_analysis_service.dart';
-import 'package:backup_database/infrastructure/socket/client/connection_manager.dart';
+import 'package:backup_database/domain/services/remote_operations.dart';
 import 'package:flutter/foundation.dart';
 
 class DashboardProvider extends ChangeNotifier with AsyncStateMixin {
@@ -19,7 +19,7 @@ class DashboardProvider extends ChangeNotifier with AsyncStateMixin {
 
   final IBackupHistoryRepository _backupHistoryRepository;
   final IScheduleRepository _scheduleRepository;
-  final ConnectionManager? _connectionManager;
+  final IRemoteMetrics? _connectionManager;
   final IMetricsAnalysisService? _metricsAnalysisService;
 
   static const int _metricsReportDays = 30;

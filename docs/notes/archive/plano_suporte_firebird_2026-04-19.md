@@ -1164,12 +1164,12 @@ ficheiro) rastreia a continuação pós-MVP.
 - **Plano de refatoração** (pré-requisito): [`plano_refatoracao_e_melhorias_2026-04-19.md`](./plano_refatoracao_e_melhorias_2026-04-19.md)
 - Plano de execução remota cliente↔servidor: [`plano_cliente_recursos_servidor_execucao_remota_2026-02-21.md`](./plano_cliente_recursos_servidor_execucao_remota_2026-02-21.md)
 - Auditoria de qualidade prévia: [`auditoria_qualidade_2026-04-18.md`](./auditoria_qualidade_2026-04-18.md)
-- Rule de padrões arquiteturais: [`.cursor/rules/architectural_patterns.mdc`](../../.cursor/rules/architectural_patterns.mdc)
-- Regras do projecto (camadas, dependências, desktop): [`.cursor/rules/project_specifics.mdc`](../../.cursor/rules/project_specifics.mdc)
-- ADR-004 (ports genéricos / SGBDs): [`004-generic-hexagonal-ports-sgbds.md`](../adr/004-generic-hexagonal-ports-sgbds.md)
-- Cookbook **novo SGBD** (onboarding): [`adicionar_sgbd.md`](../onboarding/adicionar_sgbd.md)
-- Visão de arquitetura (onboarding): [`architecture_overview.md`](../onboarding/architecture_overview.md)
-- Design system / UI (onboarding): [`design_system.md`](../onboarding/design_system.md)
+- Rule de padrões arquiteturais: [`.cursor/rules/architectural_patterns.mdc`](../../../.cursor/rules/architectural_patterns.mdc)
+- Regras do projecto (camadas, dependências, desktop): [`.cursor/rules/project_specifics.mdc`](../../../.cursor/rules/project_specifics.mdc)
+- ADR-004 (ports genéricos / SGBDs): [`004-generic-hexagonal-ports-sgbds.md`](../../adr/004-generic-hexagonal-ports-sgbds.md)
+- Cookbook **novo SGBD** (onboarding): [`adicionar_sgbd.md`](../../onboarding/adicionar_sgbd.md)
+- Visão de arquitetura (onboarding): [`architecture_overview.md`](../../onboarding/architecture_overview.md)
+- Design system / UI (onboarding): [`design_system.md`](../../onboarding/design_system.md)
 - **README** (requisitos de CLI Firebird / sistema): [`README.md`](../../README.md)
 
 ---

@@ -1,43 +1,41 @@
 ---
-description: Clean Architecture - Generic dependency and layer boundary rules
-globs: ["lib/**/*.dart"]
-alwaysApply: true
+description: "Fronteiras de dependência, contratos e composição no aplicativo"
+globs: "lib/**/*.dart"
+alwaysApply: false
 ---
 
-# Clean Architecture (Generic)
+# Clean Architecture por camada
 
-## Layers
+Siga o [ADR-005](../../docs/adr/005-layer-first-code-organization.md).
+Agrupe por funcionalidade dentro das camadas existentes.
 
-- **Domain**: pure business rules (no Flutter, no IO, no infrastructure)
-- **Application**: orchestration/use-case coordination (depends on Domain + Core)
-- **Infrastructure**: implementations (depends on Domain + Core)
-- **Presentation**: UI/state (depends on Application + Domain + Core)
-- **Core/Shared**: cross-cutting code (no dependency on business layers)
+| Camada em `lib/` | Responsabilidade | Dependências internas além da própria camada |
+| --- | --- | --- |
+| `domain` | Entidades, objetos de valor, contratos e casos de uso | Tipos neutros de `core` e `shared` |
+| `application` | Orquestração, estratégias, DTOs e providers de aplicação | Domínio e utilitários neutros |
+| `infrastructure` | Drift, DAOs, repositórios, processos, rede e integrações do Windows | Domínio e utilitários neutros |
+| `presentation` | Páginas, widgets, estado de tela e eventos da interface | Aplicação, domínio e recursos de UI de `core` e `shared` |
 
-## Dependency Rules (imports)
+- Mantenha o domínio independente de Flutter, armazenamento e rede.
+  Ao precisar de um efeito externo, declare o contrato no domínio e injete
+  a implementação no consumidor por construtor.
+- Registre implementações nos módulos de `lib/core/di/`. Essa composição
+  conhece as camadas concretas. Evite buscar dependências globais em regras
+  de negócio ou usar um arquivo de exportações para ocultar ciclos.
+- Mantenha decisões de negócio fora de `build`. Um provider de apresentação
+  coordena a tela. Compartilhe a lógica de execução entre interface e serviço.
+- Confira os dois lados do contrato e seus testes ao modificar assinaturas.
+  Consulte a [visão geral](../../docs/onboarding/architecture_overview.md).
 
-- ✅ **Domain**
-  - may import only **core/shared** and other domain files
-  - must not import **application/infrastructure/presentation**
-  - must not import Flutter/framework packages
+## Fronteiras verificadas
 
-- ✅ **Application**
-  - may import **domain** and **core**
-  - must not import **infrastructure** or **presentation**
-  - depends on **interfaces** from Domain (DIP)
-
-- ✅ **Infrastructure**
-  - may import **domain** and **core**
-  - must not import **application** or **presentation**
-  - implements **Domain interfaces** (repositories, data sources contracts)
-
-- ✅ **Presentation**
-  - may import **application**, **domain**, and **core**
-  - must not import **infrastructure**
-  - contains UI concerns only (rendering + UI state)
-
-## Guidance
-
-- Prefer **small, focused** entities/use cases/services (SRP)
-- Keep Domain **technology-agnostic**
-- Push side effects (IO, DB, network) to Infrastructure
+- Declare as capacidades consumidas por providers em `domain/services/` e os
+  contratos de persistência em `domain/repositories/`. Em operações remotas,
+  use o contrato específico de sessão, métricas, arquivos, bancos ou agendas.
+- Mantenha os tipos remotos em `domain/entities/remote/`. Codificação de
+  mensagens, sockets e Drift ficam na infraestrutura.
+- Para inicialização anterior ao GetIt e encerramento parcial, consulte
+  `core/di/boot_runtime.dart`. Evite resolver serviços pelo GetIt no domínio
+  ou na aplicação. A composição da licença fica em `core/di/license_decoder_factory.dart`.
+- Execute `dart tools/check_project_rules.dart` para verificar imports,
+  exports e diretivas condicionais entre as camadas.

@@ -1,5 +1,6 @@
 import 'package:backup_database/application/services/auto_update_service.dart';
 import 'package:backup_database/core/core.dart';
+import 'package:backup_database/core/di/boot_runtime.dart';
 import 'package:backup_database/core/di/service_locator.dart'
     as service_locator;
 import 'package:backup_database/core/utils/pending_preference_operations.dart';
@@ -10,8 +11,6 @@ import 'package:backup_database/domain/services/i_remote_staging_cleanup_schedul
 import 'package:backup_database/domain/services/i_scheduler_service.dart';
 import 'package:backup_database/domain/services/i_single_instance_service.dart';
 import 'package:backup_database/domain/services/i_temporary_backup_cleanup_scheduler.dart';
-import 'package:backup_database/infrastructure/socket/client/connection_manager.dart';
-import 'package:backup_database/infrastructure/socket/server/socket_server_service.dart';
 import 'package:backup_database/presentation/managers/managers.dart';
 
 class AppCleanup {
@@ -50,10 +49,8 @@ class AppCleanup {
       final cleanup = locator<ITemporaryBackupCleanupScheduler>();
       if (cleanup.isRunning) _installRecovery.add(() async => cleanup.start());
     }
-    if (locator.isRegistered<ConnectionManager>()) {
-      final reconnect = locator<ConnectionManager>().captureReconnectAction();
-      if (reconnect != null) _installRecovery.add(reconnect);
-    }
+    final reconnect = BootRuntime.captureReconnectAction();
+    if (reconnect != null) _installRecovery.add(reconnect);
     await _stopRuntimeWork();
     LoggerService.info('Preparacao para instalacao concluida');
   }
@@ -83,11 +80,7 @@ class AppCleanup {
         await service_locator.getIt<AutoUpdateService>().dispose();
       }
     });
-    await step('parar servidor TCP', () async {
-      if (service_locator.getIt.isRegistered<SocketServerService>()) {
-        await service_locator.getIt<SocketServerService>().stop();
-      }
-    });
+    await step('parar servidor TCP', BootRuntime.stopServer);
     await step('parar manutenção da fila', () async {
       if (service_locator.getIt
           .isRegistered<IExecutionQueueHousekeepingScheduler>()) {
@@ -138,11 +131,7 @@ class AppCleanup {
     // matar o restante para garantir um fechamento limpo (heartbeat
     // parado, RPCs pendentes completados com erro, auto-reconnect
     // desativado).
-    await step('desconectar do servidor remoto', () async {
-      if (service_locator.getIt.isRegistered<ConnectionManager>()) {
-        await service_locator.getIt<ConnectionManager>().disconnect();
-      }
-    });
+    await step('desconectar do servidor remoto', BootRuntime.disconnect);
 
     await step('parar scheduler', () async {
       if (service_locator.getIt.isRegistered<ISchedulerService>()) {

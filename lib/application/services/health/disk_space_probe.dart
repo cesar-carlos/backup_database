@@ -2,7 +2,7 @@ import 'dart:io';
 
 import 'package:backup_database/application/services/health/health_models.dart';
 import 'package:backup_database/core/utils/logger_service.dart';
-import 'package:backup_database/infrastructure/external/process/process_service.dart';
+import 'package:backup_database/domain/services/i_process_runner.dart';
 
 class DiskSpaceProbe {
   DiskSpaceProbe({
@@ -15,7 +15,7 @@ class DiskSpaceProbe {
   static const double _bytesPerGB = 1024 * 1024 * 1024;
   static const double _criticalFreeDiskGB = 1;
 
-  final ProcessService _processService;
+  final IProcessRunner _processService;
   final List<String> _diskCheckPaths;
   final double minFreeDiskGB;
 

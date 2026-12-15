@@ -1,0 +1,238 @@
+---
+description: "Implementar repositórios com RepositoryGuard e providers com AsyncStateMixin"
+alwaysApply: false
+---
+
+[Voltar ao índice de padrões](architectural_patterns.mdc)
+
+## 1. Repositórios — `RepositoryGuard`
+
+Localização: `lib/infrastructure/repositories/repository_guard.dart`
+
+### ✅ Padrão correto
+
+```dart
+class FooRepository implements IFooRepository {
+  FooRepository(this._database);
+  final AppDatabase _database;
+
+  @override
+  Future<rd.Result<List<Foo>>> getAll() {
+    return RepositoryGuard.run(
+      errorMessage: 'Erro ao buscar foos',
+      action: () async {
+        final rows = await _database.fooDao.getAll();
+        return rows.map(_toEntity).toList();
+      },
+    );
+  }
+
+  @override
+  Future<rd.Result<Foo>> getById(String id) {
+    return RepositoryGuard.run(
+      errorMessage: 'Erro ao buscar foo',
+      action: () async {
+        final row = await _database.fooDao.getById(id);
+        if (row == null) {
+          // `Failure` semântico — passa direto pelo guard sem ser
+          // reembrulhado em `DatabaseFailure`.
+          throw const NotFoundFailure(message: 'Foo não encontrado');
+        }
+        return _toEntity(row);
+      },
+    );
+  }
+
+  @override
+  Future<rd.Result<void>> delete(String id) {
+    return RepositoryGuard.runVoid(
+      errorMessage: 'Erro ao deletar foo',
+      action: () => _database.fooDao.deleteFoo(id),
+    );
+  }
+}
+```
+
+### ❌ Anti-patterns
+
+```dart
+// ❌ NUNCA reimplemente o try/catch boilerplate
+Future<rd.Result<List<Foo>>> getAll() async {
+  try {
+    final rows = await _database.fooDao.getAll();
+    return rd.Success(rows.map(_toEntity).toList());
+  } on Object catch (e) {
+    return rd.Failure(DatabaseFailure(message: 'Erro: $e'));
+  }
+}
+
+// ❌ NUNCA crie classes sentinel `_NotFoundException` + `_mapNotFound`
+// (esse padrão era usado antes do `RepositoryGuard.run` fazer
+// passthrough de `Failure`). Throw `NotFoundFailure` direto.
+
+// ❌ NUNCA use `failure as Failure` — pode crashar com Object não-Failure
+final f = failure as Failure;  // BUG potencial
+
+// ✅ Use verificação explícita ou `_asFailure` helper
+final message = failure is Failure ? failure.message : failure.toString();
+```
+
+### Comportamento do helper
+
+- Captura qualquer `Object` lançado pelo `action`.
+- Se for `Failure` (subtipo): propaga sem alterar (logger.warning).
+- Caso contrário: embrulha em `DatabaseFailure(message: '$errorMessage: $e', originalError: e)` e logger.error com stack trace.
+- `failureBuilder` permite customizar o tipo de wrap (ex.: `NetworkFailure`).
+
+### Checklist de revisão
+
+- [ ] Repositório usa `RepositoryGuard.run` em vez de try/catch manual?
+- [ ] "Not found" é sinalizado via `throw const NotFoundFailure(message: ...)` em vez de sentinel + `_mapNotFound`?
+- [ ] Validação de domínio (transição de estado, etc.) é sinalizada via `throw const ValidationFailure(message: ...)`?
+- [ ] Helper `_storePasswordOrThrow` é usado em vez de duplicar o pattern de secure storage?
+
+---
+
+## 2. Providers — `AsyncStateMixin`
+
+Localização: `lib/application/providers/async_state_mixin.dart`
+
+### ✅ Padrão correto
+
+```dart
+class FooProvider extends ChangeNotifier with AsyncStateMixin {
+  FooProvider(this._repository);
+  final IFooRepository _repository;
+
+  List<Foo> _foos = [];
+  List<Foo> get foos => _foos;
+
+  Future<void> loadFoos() async {
+    await runAsync<void>(
+      genericErrorMessage: 'Erro ao carregar foos',
+      action: () async {
+        final result = await _repository.getAll();
+        result.fold(
+          (foos) => _foos = foos,
+          (failure) => throw failure,  // Failure passa pelo mixin
+        );
+      },
+    );
+  }
+
+  Future<bool> createFoo(Foo foo) async {
+    final ok = await runAsync<bool>(
+      genericErrorMessage: 'Erro ao criar foo',
+      action: () async {
+        final result = await _repository.create(foo);
+        return result.fold(
+          (_) {
+            _foos = [..._foos, foo];  // reassign imutável
+            return true;
+          },
+          (failure) => throw failure,
+        );
+      },
+    );
+    return ok ?? false;
+  }
+
+  /// Validação síncrona — usa `setErrorManual` para não inflar o
+  /// contador de operações do mixin.
+  Future<bool> deleteFoo(String id) async {
+    if (id.isEmpty) {
+      setErrorManual('ID inválido');
+      return false;
+    }
+    final ok = await runAsync<bool>(
+      action: () async {
+        final result = await _repository.delete(id);
+        return result.fold((_) {
+          _foos = _foos.where((f) => f.id != id).toList();
+          return true;
+        }, (failure) => throw failure);
+      },
+    );
+    return ok ?? false;
+  }
+}
+```
+
+### ❌ Anti-patterns
+
+```dart
+// ❌ NUNCA reimplemente isLoading/error manualmente
+class FooProvider extends ChangeNotifier {
+  bool _isLoading = false;
+  String? _error;
+  bool get isLoading => _isLoading;
+  String? get error => _error;
+
+  Future<void> loadFoos() async {
+    _isLoading = true;
+    _error = null;
+    notifyListeners();
+    try {
+      // ...
+    } on Object catch (e) {
+      _error = 'Erro: $e';
+    } finally {
+      _isLoading = false;
+      notifyListeners();
+    }
+  }
+}
+
+// ❌ NUNCA mutate listas in-place (listeners que comparam por
+//   `identical()` não detectam a mudança)
+_foos.add(newFoo);                     // BUG: mutação in-place
+_foos.removeWhere((f) => f.id == id);  // BUG idem
+
+// ✅ SEMPRE faça reassignment imutável
+_foos = [..._foos, newFoo];
+_foos = _foos.where((f) => f.id != id).toList();
+
+// ❌ NUNCA cast `failure as Failure` direto
+result.fold((s) => ..., (f) {
+  final failure = f as Failure;  // BUG potencial
+  _error = failure.message;
+});
+
+// ✅ Use AsyncStateMixin.extractFailureMessage ou throw
+result.fold((s) => ..., (failure) => throw failure);
+```
+
+### Quando NÃO usar o mixin
+
+- Provider que precisa de **múltiplos flags de loading granulares por
+  ação/entidade** (ex.: `_updatingScheduleId`, `_isExecuting`,
+  `_isTransferringFile` na mesma classe). Nesses casos, o contador único
+  do mixin não é suficiente — mantenha flags separados, mas use
+  `setErrorManual` para erros e considere extrair um helper similar ao
+  `_runOperation` do `WindowsServiceProvider`.
+
+### Reentrância e dispose
+
+- O mixin usa **contador atômico** em vez de boolean para `isLoading`,
+  resolvendo race em operações concorrentes.
+- `notifyListeners` no `finally` garante consistência mesmo se a action
+  lançar.
+- Para providers que podem ser disposed durante operação assíncrona
+  (ex.: `NotificationProvider` com timers debounced), sobrescreva
+  `notifyListeners` para curto-circuitar após `dispose`:
+
+```dart
+bool _isDisposed = false;
+
+@override
+void notifyListeners() {
+  if (_isDisposed) return;
+  super.notifyListeners();
+}
+
+@override
+void dispose() {
+  _isDisposed = true;
+  super.dispose();
+}
+```

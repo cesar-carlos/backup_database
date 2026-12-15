@@ -5,10 +5,12 @@ import 'package:backup_database/core/config/environment_loader.dart';
 import 'package:backup_database/core/config/execution_ownership.dart';
 import 'package:backup_database/core/config/single_instance_config.dart';
 import 'package:backup_database/core/core.dart';
+import 'package:backup_database/core/di/boot_runtime.dart';
 import 'package:backup_database/core/di/service_locator.dart'
     as service_locator;
 import 'package:backup_database/core/platform/os_version_checker.dart';
 import 'package:backup_database/core/utils/schedule_args.dart';
+import 'package:backup_database/domain/entities/service_presence_result.dart';
 import 'package:backup_database/domain/repositories/i_user_preferences_repository.dart';
 import 'package:backup_database/domain/services/i_execution_queue_bootstrap.dart';
 import 'package:backup_database/domain/services/i_file_transfer_lock_service.dart';
@@ -18,10 +20,6 @@ import 'package:backup_database/domain/services/i_single_instance_service.dart';
 import 'package:backup_database/domain/services/i_socket_server_lifecycle.dart';
 import 'package:backup_database/domain/services/i_temporary_backup_cleanup_scheduler.dart';
 import 'package:backup_database/domain/services/i_windows_service_service.dart';
-import 'package:backup_database/infrastructure/external/system/single_instance_ipc_client.dart';
-import 'package:backup_database/infrastructure/external/system/single_instance_service.dart';
-import 'package:backup_database/infrastructure/external/system/windows_message_box.dart';
-import 'package:backup_database/infrastructure/external/system/windows_service/windows_service_presence_probe.dart';
 import 'package:backup_database/presentation/app_widget.dart';
 import 'package:backup_database/presentation/boot/app_exit_coordinator.dart';
 import 'package:backup_database/presentation/boot/app_initializer.dart';
@@ -280,7 +278,7 @@ class AppBootstrapDependencies {
         setupServiceLocator: () async {
           await service_locator.setupServiceLocator();
           await service_locator.bindLockedSingleInstanceService(
-            SingleInstanceService(),
+            BootRuntime.instance,
           );
         },
       ),
@@ -596,9 +594,8 @@ class AppBootstrap {
   }) async {
     if (Platform.isWindows &&
         bootstrapContext.launchOrigin != LaunchOrigin.scheduledExecution) {
-      final probe = WindowsServicePresenceProbe();
-      final presence = await probe.resolve();
-      _servicePresenceDiagnostics = List.of(probe.diagnostics);
+      final (presence, diagnostics) = await BootRuntime.probeService();
+      _servicePresenceDiagnostics = diagnostics;
       LoggerService.info(
         'event=boot_service_presence source=windows_scm '
         'presence=${presence.presence.name} error=${presence.errorCode}',
@@ -616,15 +613,13 @@ class AppBootstrap {
         )) {
           exit(0);
         }
-        SingleInstanceService.selectAdministrativeUi();
+        BootRuntime.selectAdministrativeUi();
       }
     }
     final singleInstanceChecker = SingleInstanceChecker(
-      singleInstanceService: SingleInstanceService(),
-      ipcClient: SingleInstanceIpcClient(
-        ipc: SingleInstanceService().ipcService,
-      ),
-      messageBox: const WindowsMessageBox(),
+      singleInstanceService: BootRuntime.instance,
+      ipcClient: BootRuntime.ipcClient,
+      messageBox: BootRuntime.messageBox,
       launchOrigin: bootstrapContext.launchOrigin,
       scheduledScheduleId: ScheduleArgs.extract(bootstrapContext.rawArgs),
       lockFallbackMode: bootstrapConfig.uiSingleInstanceLockFallbackMode,

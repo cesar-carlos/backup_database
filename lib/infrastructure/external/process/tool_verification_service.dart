@@ -2,13 +2,15 @@ import 'package:backup_database/core/errors/failure.dart';
 import 'package:backup_database/core/utils/logger_service.dart';
 import 'package:backup_database/core/utils/tool_path_help.dart';
 import 'package:backup_database/domain/entities/sybase_tools_status.dart';
+import 'package:backup_database/domain/services/i_tool_verification_service.dart';
 import 'package:backup_database/infrastructure/external/process/process_service.dart';
 import 'package:result_dart/result_dart.dart' as rd;
 
-class ToolVerificationService {
+class ToolVerificationService implements IToolVerificationService {
   ToolVerificationService(this._processService);
   final ProcessService _processService;
 
+  @override
   Future<rd.Result<bool>> verifySqlCmd() async {
     try {
       LoggerService.info('Verificando se sqlcmd está disponível...');
@@ -72,6 +74,7 @@ class ToolVerificationService {
     }
   }
 
+  @override
   Future<rd.Result<bool>> verifySybaseTools() async {
     try {
       LoggerService.info(
@@ -171,6 +174,7 @@ class ToolVerificationService {
     }
   }
 
+  @override
   Future<rd.Result<SybaseToolsStatus>> verifySybaseToolsDetailed() async {
     try {
       LoggerService.info(
@@ -448,6 +452,7 @@ class ToolVerificationService {
   /// Retorna [rd.Success] quando todas as 4 obrigatórias estão presentes,
   /// ou [rd.Failure] com a mensagem da primeira ferramenta ausente
   /// (curto-circuita para evitar bombardear o usuário com 4 erros simultâneos).
+  @override
   Future<rd.Result<bool>> verifyPostgresTools() async {
     LoggerService.info(
       'Verificando ferramentas PostgreSQL (psql, pg_basebackup, pg_dump, pg_receivewal)...',
@@ -556,6 +561,7 @@ class ToolVerificationService {
     caseSensitive: false,
   );
 
+  @override
   Future<rd.Result<bool>> verifyFirebirdCliTools() async {
     try {
       LoggerService.info(

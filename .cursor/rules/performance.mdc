@@ -1,0 +1,23 @@
+---
+description: "Controlar memória, latência da interface e concorrência em backups, consultas e transferências"
+globs: "lib/**/*.dart"
+alwaysApply: false
+---
+
+# Desempenho em desktop e serviço
+
+- Leia e grave arquivos grandes em blocos. Aguarde o consumidor antes de
+  produzir mais dados. Limite buffers, filas, tentativas e saída de processos.
+  Feche streams, arquivos e assinaturas também em erro e cancelamento.
+- Use I/O assíncrono. Para CPU intensiva, meça primeiro em profile e avalie
+  `Isolate.run` quando o custo justificar a transferência de dados. Evite
+  enviar conexões Drift, widgets ou arquivos inteiros entre isolates.
+- Aplique filtros, ordenação estável e limite na consulta. Para listas longas,
+  pagine e construa itens sob demanda. Verifique planos antes de criar índices.
+- Limite reconstruções com seletores e agrupe eventos de progresso sem perder
+  o estado final. Não faça I/O nem inicie trabalhos em `build`.
+- Preserve os limites de execução por banco e destino. Um timeout não garante
+  que a operação acabou. Confirme o estado antes de repetir ou remover arquivos.
+- Compare antes e depois com a mesma carga fictícia. Registre duração, pico
+  de memória ou tempo de quadro conforme o problema. Teste consumidor lento,
+  arquivos grandes, interrupção e retomada sem usar dados de produção.

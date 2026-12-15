@@ -1,0 +1,64 @@
+---
+description: "Adicionar ou revisar estratégias, contratos e registro de SGBDs"
+alwaysApply: false
+---
+
+[Voltar ao índice de padrões](architectural_patterns.mdc)
+
+## 9. Padrão Hexagonal / Generic para SGBDs (PR‑E)
+
+Stack alinhada a **ports** (`IDatabaseConfigRepository<T>`,
+`IDatabaseBackupPort<T>`), **template** de repositório, **estratégia
+genérica** de backup e **DI** centralizado. Decisão registrada em
+**ADR‑004** (`docs/adr/004-generic-hexagonal-ports-sgbds.md`).
+
+### 9.1 `BaseDatabaseConfigRepository<TConfig, TData>` vs implementação direta
+
+- **Prefira** `BaseDatabaseConfigRepository` quando o fluxo drift →
+  entidade for o mesmo CRUD com hooks (`fetch*`/`write*`/`rowToEntity`,
+  `onBeforeDelete`, etc.) e `RepositoryGuard` (ver §1).
+- **Implementação direta** só quando o desvio for grande o bastante
+  para não pagar o template (ex.: migrações defensivas muito
+  específicas). Ainda assim: `RepositoryGuard`, `Failure` semântico,
+  `SecureCredentialHelper` — não reintroduzir try/catch de repositório.
+
+### 9.2 `GenericDatabaseBackupStrategy<T>` + `BackupValidationRule` /
+`BackupResultEnricher`
+
+- **Prefira** validações pré‑`executeBackup` como
+  `BackupValidationRule<T>` (composable, testáveis) e pós‑sucesso como
+  `BackupResultEnricher<T>` (ex.: metadados Sybase na cadeia de logs).
+- **Fachada** `XxxBackupStrategy implements IDatabaseBackupStrategy` pode
+  delegar para `GenericDatabaseBackupStrategy` montada por
+  `XxxBackupStrategyFactory` (`rules`, `enrichers`, `buildContext`).
+- **Defesa em profundidade**: se o port (`*BackupService`) puder ser
+  chamado fora da estratégia (use case, script), mantenha guardas na
+  infra onde já existirem; a estratégia cobre o caminho orquestrado.
+
+### 9.3 DI — `registerSgbd` / `registerBackupDatabaseDefaultSgbds`
+
+- `lib/core/di/sgbd_registration.dart`: extension em `GetIt` com
+  `registerSgbd<TConfig, TData, TRepo, TPort, TProvider extends Object>` —
+  registra **lazy singleton** do repositório, **lazy singleton** do
+  port de backup e **factory** do provider de UI.
+- `registerBackupDatabaseDefaultSgbds` agrupa SQL Server, Sybase e
+  PostgreSQL. Novo SGBD: uma chamada `registerSgbd<...>` (ou inclusão
+  nesse agregador) **depois** de `AppDatabase`, `ProcessService`,
+  credenciais e demais dependências do builder estarem no `GetIt`.
+
+### 9.4 Cookbook — novo SGBD (≤ 1 página)
+
+1. **Domain**: `XxxConfig extends DatabaseConnectionConfig`;
+   `IXxxConfigRepository extends IDatabaseConfigRepository<XxxConfig>`;
+   `IXxxBackupService extends IDatabaseBackupPort<XxxConfig>`;
+   `DatabaseType` + metadados de UI se necessário.
+2. **Infrastructure**: tabela Drift + DAO + `schemaVersion`;
+   `XxxConfigRepository extends BaseDatabaseConfigRepository<...>` (ou
+   repo direto com §1); `XxxBackupService` implementando o port.
+3. **Application**:
+   `XxxConfigProvider extends DatabaseConfigProviderBase<XxxConfig>`;
+   `XxxBackupStrategyFactory` + `rules/` + `enrichers/` conforme o caso.
+4. **DI**: `getIt.registerSgbd<XxxConfig, XxxTableData, ...>(...)` em
+   `setupInfrastructureModule` (ou helper equivalente).
+5. **Presentation**: página/dialog de config + integração em schedules;
+   reutilizar `DatabaseConfigDialogShell` / tokens (PR‑C).

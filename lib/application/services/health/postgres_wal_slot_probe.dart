@@ -4,8 +4,8 @@ import 'package:backup_database/application/services/health/health_models.dart';
 import 'package:backup_database/core/errors/failure.dart';
 import 'package:backup_database/domain/entities/postgres_config.dart';
 import 'package:backup_database/domain/repositories/repositories.dart';
-import 'package:backup_database/infrastructure/external/process/postgres_wal_slot_utils.dart';
-import 'package:backup_database/infrastructure/external/process/process_service.dart';
+import 'package:backup_database/domain/services/i_process_runner.dart';
+import 'package:backup_database/domain/services/postgres_wal_slot_utils.dart';
 import 'package:result_dart/result_dart.dart' as rd;
 
 class PostgresWalSlotProbe {
@@ -24,7 +24,7 @@ class PostgresWalSlotProbe {
   static const String _inactiveHoursEnvKey =
       'BACKUP_DATABASE_PG_SLOT_INACTIVE_HOURS';
 
-  final ProcessService _processService;
+  final IProcessRunner _processService;
   final IPostgresConfigRepository _postgresConfigRepository;
 
   Future<HealthProbeResult> check() async {

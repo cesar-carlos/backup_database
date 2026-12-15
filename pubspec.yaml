@@ -65,6 +65,7 @@ dependencies:
   zard: ^1.4.0
 
 dev_dependencies:
+  analyzer: ^14.7.0
   build_runner: ^2.17.1
   coverage: ^1.15.1
   drift_dev: ^2.35.3
@@ -76,9 +77,11 @@ dev_dependencies:
 
   freezed: ^4.0.3
   ftp_server: ^2.4.0
+  glob: ^2.2.0
   mocktail: ^1.0.5
   pubspec_dependency_sorter: ^1.0.5
   very_good_analysis: ^11.0.0
+  yaml: ^3.1.4
 
 flutter:
   uses-material-design: true

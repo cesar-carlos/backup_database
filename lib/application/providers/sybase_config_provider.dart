@@ -7,7 +7,7 @@ import 'package:backup_database/domain/entities/sybase_config.dart';
 import 'package:backup_database/domain/entities/sybase_tools_status.dart';
 import 'package:backup_database/domain/repositories/i_schedule_repository.dart';
 import 'package:backup_database/domain/repositories/i_sybase_config_repository.dart';
-import 'package:backup_database/infrastructure/external/process/tool_verification_service.dart';
+import 'package:backup_database/domain/services/i_tool_verification_service.dart';
 
 class SybaseConfigProvider extends DatabaseConfigProviderBase<SybaseConfig> {
   SybaseConfigProvider(
@@ -19,7 +19,7 @@ class SybaseConfigProvider extends DatabaseConfigProviderBase<SybaseConfig> {
         scheduleRepository: scheduleRepository,
       );
 
-  final ToolVerificationService _toolVerificationService;
+  final IToolVerificationService _toolVerificationService;
 
   SybaseToolsStatus? _toolsStatus;
   bool _isLoadingTools = false;

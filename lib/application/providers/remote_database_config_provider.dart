@@ -1,7 +1,7 @@
 import 'package:backup_database/application/dtos/remote/remote_db_kind.dart';
 import 'package:backup_database/application/dtos/remote/remote_dto_mappers.dart';
 import 'package:backup_database/application/providers/async_state_mixin.dart';
-import 'package:backup_database/infrastructure/socket/client/connection_manager.dart';
+import 'package:backup_database/domain/services/remote_operations.dart';
 import 'package:flutter/foundation.dart';
 
 export 'package:backup_database/application/dtos/remote/remote_db_kind.dart'
@@ -50,7 +50,7 @@ class RemoteDatabaseConfigEntry {
 class RemoteDatabaseConfigProvider extends ChangeNotifier with AsyncStateMixin {
   RemoteDatabaseConfigProvider(this._connectionManager);
 
-  final ConnectionManager _connectionManager;
+  final IRemoteDatabases _connectionManager;
 
   List<RemoteDatabaseConfigEntry> _entries = <RemoteDatabaseConfigEntry>[];
   final Set<String> _testingKeys = <String>{};

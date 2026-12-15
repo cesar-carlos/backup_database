@@ -7,9 +7,9 @@ import 'package:backup_database/core/errors/failure.dart' show Failure;
 import 'package:backup_database/core/utils/error_mapper.dart'
     show mapExceptionToMessage;
 import 'package:backup_database/core/utils/logger_service.dart';
-import 'package:backup_database/infrastructure/protocol/diagnostics_messages.dart';
-import 'package:backup_database/infrastructure/protocol/execution_status_messages.dart';
-import 'package:backup_database/infrastructure/socket/client/connection_manager.dart';
+import 'package:backup_database/domain/entities/remote/diagnostics.dart';
+import 'package:backup_database/domain/entities/remote/execution_status.dart';
+import 'package:backup_database/domain/services/remote_operations.dart';
 import 'package:result_dart/result_dart.dart' as rd;
 
 class RemoteRunResumeService {
@@ -19,7 +19,7 @@ class RemoteRunResumeService {
     required this._execution,
   });
 
-  final ConnectionManager _connectionManager;
+  final IRemoteSchedules _connectionManager;
   final RemoteSchedulesRunSession _session;
   final RemoteScheduleExecutionCoordinator _execution;
 

@@ -1,5 +1,6 @@
 import 'dart:convert';
 
+import 'package:backup_database/domain/entities/remote/schedule.dart';
 import 'package:backup_database/domain/entities/schedule.dart';
 import 'package:backup_database/infrastructure/protocol/backup_event_fields.dart';
 import 'package:backup_database/infrastructure/protocol/error_codes.dart';
@@ -8,6 +9,8 @@ import 'package:backup_database/infrastructure/protocol/message_types.dart';
 import 'package:backup_database/infrastructure/protocol/response_envelope.dart';
 import 'package:backup_database/infrastructure/protocol/schedule_serialization.dart';
 import 'package:backup_database/infrastructure/protocol/status_codes.dart';
+
+export 'package:backup_database/domain/entities/remote/schedule.dart';
 
 Message createListSchedulesMessage({int requestId = 0}) {
   const payload = <String, dynamic>{};
@@ -232,24 +235,6 @@ Message createScheduleMutationResponse({
     payload: payload,
     checksum: 0,
   );
-}
-
-/// Snapshot tipado da resposta de mutacao.
-class ScheduleMutationResult {
-  const ScheduleMutationResult({
-    required this.operation,
-    required this.scheduleId,
-    this.schedule,
-  });
-
-  final String operation;
-  final String scheduleId;
-  final Schedule? schedule;
-
-  bool get isCreated => operation == 'created';
-  bool get isDeleted => operation == 'deleted';
-  bool get isPaused => operation == 'paused';
-  bool get isResumed => operation == 'resumed';
 }
 
 ScheduleMutationResult readScheduleMutationResponse(Message message) {

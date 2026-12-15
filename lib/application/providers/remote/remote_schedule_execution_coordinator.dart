@@ -9,7 +9,7 @@ import 'package:backup_database/core/services/temp_directory_service.dart';
 import 'package:backup_database/core/utils/error_mapper.dart'
     show mapExceptionToMessage;
 import 'package:backup_database/core/utils/logger_service.dart';
-import 'package:backup_database/infrastructure/socket/client/connection_manager.dart';
+import 'package:backup_database/domain/services/remote_operations.dart';
 import 'package:uuid/uuid.dart';
 
 typedef EnsureServerHealthyForBackup = Future<bool> Function();
@@ -25,7 +25,7 @@ class RemoteScheduleExecutionCoordinator {
     this._transferProvider,
   });
 
-  final ConnectionManager _connectionManager;
+  final IRemoteSchedules _connectionManager;
   final RemoteSchedulesRunSession _session;
   final PendingRemoteRunStore _pendingRunStore;
   final TempDirectoryService _tempDirectoryService;
