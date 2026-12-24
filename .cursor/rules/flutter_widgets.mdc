@@ -1,6 +1,6 @@
 ---
 description: "Composição, estado, desempenho e ciclo de vida de widgets Flutter"
-globs: "lib/presentation/**/*.dart, lib/application/providers/**/*.dart, widgetbook/lib/**/*.dart"
+globs: "lib/presentation/app_widget.dart, lib/presentation/boot/startup_loading_app.dart, lib/presentation/pages/**/*.dart, lib/presentation/widgets/**/*.dart, widgetbook/lib/**/*.dart, lib/presentation/providers/**/*.dart, lib/application/providers/**/*.dart"
 alwaysApply: false
 ---
 

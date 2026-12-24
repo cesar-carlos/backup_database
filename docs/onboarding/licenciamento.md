@@ -1,9 +1,8 @@
-# Onboarding — Licenciamento
+# Licenciamento
 
-Resumo curto do fluxo de licenciamento do `backup_database`. Para o
-"porque" detalhado, ver **ADR-016**
-(`docs/adr/016-licensing-audit-secret-handling-and-revocation.md`).
-Para padrões obrigatórios, ver **`.cursor/rules/architectural_patterns.mdc §10`**.
+Localize a regra e os testes pela [ficha de licenciamento](../../.agents/licenca.md).
+Para detalhes, use a subseção pertinente da [seção 10](../../.cursor/rules/patterns_licensing.mdc).
+A decisão de segurança está no [ADR-016](../adr/016-licensing-audit-secret-handling-and-revocation.md).
 
 ## Cadeia ponta a ponta
 
@@ -254,7 +253,7 @@ Olhe os logs (`LoggerService.debug`/`warning`):
 - `Sem fonte de revogação configurada` — quando o `IRevocationChecker`
   é null/sem env (fail-open, log único).
 
-## Anti-patterns (linkados em §10 do `architectural_patterns.mdc`)
+## Erros a evitar
 
 - ❌ Comitar `BACKUP_DATABASE_LICENSE_PRIVATE_KEY` no `.env` do repo.
 - ❌ `revocationChecker?.isRevoked(deviceKey) ?? false` direto —

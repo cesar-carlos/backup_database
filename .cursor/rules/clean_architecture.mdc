@@ -16,26 +16,12 @@ Agrupe por funcionalidade dentro das camadas existentes.
 | `infrastructure` | Drift, DAOs, repositórios, processos, rede e integrações do Windows | Domínio e utilitários neutros |
 | `presentation` | Páginas, widgets, estado de tela e eventos da interface | Aplicação, domínio e recursos de UI de `core` e `shared` |
 
-- Mantenha o domínio independente de Flutter, armazenamento e rede.
-  Ao precisar de um efeito externo, declare o contrato no domínio e injete
-  a implementação no consumidor por construtor.
-- Registre implementações nos módulos de `lib/core/di/`. Essa composição
-  conhece as camadas concretas. Evite buscar dependências globais em regras
-  de negócio ou usar um arquivo de exportações para ocultar ciclos.
-- Mantenha decisões de negócio fora de `build`. Um provider de apresentação
-  coordena a tela. Compartilhe a lógica de execução entre interface e serviço.
-- Confira os dois lados do contrato e seus testes ao modificar assinaturas.
-  Consulte a [visão geral](../../docs/onboarding/architecture_overview.md).
-
-## Fronteiras verificadas
-
-- Declare as capacidades consumidas por providers em `domain/services/` e os
-  contratos de persistência em `domain/repositories/`. Em operações remotas,
-  use o contrato específico de sessão, métricas, arquivos, bancos ou agendas.
-- Mantenha os tipos remotos em `domain/entities/remote/`. Codificação de
-  mensagens, sockets e Drift ficam na infraestrutura.
-- Para inicialização anterior ao GetIt e encerramento parcial, consulte
-  `core/di/boot_runtime.dart`. Evite resolver serviços pelo GetIt no domínio
-  ou na aplicação. A composição da licença fica em `core/di/license_decoder_factory.dart`.
-- Execute `dart tools/check_project_rules.dart` para verificar imports,
-  exports e diretivas condicionais entre as camadas.
+- Declare capacidades externas em `domain/services/` e persistência em
+  `domain/repositories/`. Mantenha o domínio livre de Flutter, armazenamento e rede.
+- Injete por construtor. Registre tipos concretos em `lib/core/di/`. Domínio e
+  aplicação não acessam GetIt nem importam a composição por reexportação.
+- Mantenha decisões de negócio fora de `build`. Compartilhe a execução entre
+  interface e serviço. Confira consumidores e testes antes de mudar assinaturas.
+- Confira imports, exports e diretivas condicionais com `dart tools/check_project_rules.dart`.
+  Para casos específicos, veja [inicialização](../../.agents/inicio.md),
+  [operações remotas](../../.agents/remoto.md) ou [licenças](../../.agents/licenca.md).

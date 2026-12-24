@@ -1,35 +1,21 @@
 ---
-description: "Escopo, segurança e fluxo Git do Backup Database"
+description: "Escopo, segurança e leitura seletiva no Backup Database"
 alwaysApply: true
 ---
 
 # Backup Database
 
-- Confira o estado do repositório e preserve alterações alheias à tarefa.
-  Consultas a Git, PRs e CI são permitidas. Limite a edição ao pedido.
-- Crie documentação, guias, changelogs ou exemplos avulsos apenas a pedido.
-  Preserve os ADRs aceitos e os caminhos citados por eles.
-- Nunca exponha credenciais, chaves privadas, tokens, conteúdo do `.env` ou
-  logs sem revisão. Use dados fictícios nos testes e exemplos.
-- Antes de criar repositórios, providers, serviços, integrações de banco ou
-  componentes compartilhados, consulte a seção aplicável de
-  [padrões arquiteturais](architectural_patterns.mdc). Leia só o módulo pertinente.
-  [AGENTS.md](../../AGENTS.md) orienta a escolha de skills disponíveis.
-- Valide o comportamento alterado e informe o que não pôde verificar.
-  Execute testes Flutter e build Windows em sequência no mesmo checkout.
-
-## Git e publicação
-
-1. Crie branch somente a pedido, inclusive quando necessário para um PR
-   solicitado. Siga o padrão do repositório. Se houver mudanças em `main`
-   e o destino do commit for ambíguo, confirme onde salvar.
-2. Commit e push exigem pedidos explícitos. Confira `git status`, selecione
-   só as mudanças da tarefa e mostre `git diff --staged --stat` antes do
-   commit. Siga as mensagens convencionais do histórico.
-3. Não reescreva commits publicados, force push, faça rebase, descarte arquivos
-   ou use `reset --hard` e `clean -fdx` sem autorização específica. Avise sobre
-   a necessidade de force push antes de alterar um commit publicado.
-   Se usar stash temporário, restaure o trabalho e preserve o stash em caso de conflito.
-4. Abrir, fechar ou integrar um PR exige pedido para a ação correspondente.
-   Relate falhas de CI antes de contornar verificações. O uso de `--admin`
-   exige confirmação própria.
+- Confira `git status --short`, preserve mudanças locais e limite a edição ao pedido.
+  Documentação, changelog e exemplos avulsos só a pedido. Preserve ADRs aceitos e caminhos citados.
+- Consulte a linha da tarefa no [índice de implementações](../../.agents/README.md).
+  Leia a ficha e a seção pertinente. Links são referências sob demanda.
+- Use dados fictícios. Nunca exponha credenciais, chaves, tokens, conteúdo do `.env`
+  ou logs sem revisão. Aplique [segurança](security.mdc) ao tratar dados.
+- Antes de criar serviços, repositórios, providers, integrações ou componentes,
+  localize o [padrão](architectural_patterns.mdc) específico. Consulte
+  [null safety](null_safety.mdc) para entradas opcionais ou externas e
+  [desempenho](performance.mdc) para volume, concorrência ou latência.
+- Teste o comportamento alterado, separe testes Flutter do build Windows
+  no mesmo checkout e relate verificações pendentes.
+- Consultas a Git, PRs e CI são permitidas. Branch, commit, push e ações em PR
+  exigem pedido explícito. Antes de alterar Git, siga o [fluxo de publicação](git.mdc).

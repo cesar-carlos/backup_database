@@ -1,0 +1,20 @@
+---
+description: "Criar branch, commit, push, rebase ou pull request e lidar com falhas da CI"
+alwaysApply: false
+---
+
+# Git e publicação
+
+1. Crie branch somente a pedido, inclusive quando necessário para um PR
+   solicitado. Siga o padrão do repositório. Se houver mudanças em `main`
+   e o destino do commit for ambíguo, confirme onde salvar.
+2. Commit e push exigem pedidos explícitos. Confira `git status`, selecione
+   só as mudanças da tarefa e mostre `git diff --staged --stat` antes do
+   commit. Siga as mensagens convencionais do histórico.
+3. Não reescreva commits publicados, force push, faça rebase, descarte arquivos
+   ou use `reset --hard` e `clean -fdx` sem autorização específica. Avise sobre
+   a necessidade de force push antes de alterar um commit publicado.
+   Se usar stash temporário, restaure o trabalho e preserve o stash em caso de conflito.
+4. Abrir, fechar ou integrar um PR exige pedido para a ação correspondente.
+   Relate falhas de CI antes de contornar verificações. O uso de `--admin`
+   exige confirmação própria.

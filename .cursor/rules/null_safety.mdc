@@ -1,6 +1,5 @@
 ---
 description: "Null safety, entradas externas e estados opcionais de Dart"
-globs: "**/*.dart"
 alwaysApply: false
 ---
 

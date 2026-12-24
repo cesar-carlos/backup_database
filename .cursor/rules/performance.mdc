@@ -1,6 +1,5 @@
 ---
 description: "Controlar memória, latência da interface e concorrência em backups, consultas e transferências"
-globs: "lib/**/*.dart"
 alwaysApply: false
 ---
 

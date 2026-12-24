@@ -1,6 +1,6 @@
 ---
 description: "Fluent UI, acessibilidade, tema e janela do Windows"
-globs: "lib/presentation/**/*.dart, lib/core/theme/**/*.dart, design-tokens/**/*, widgetbook/lib/**/*.dart"
+globs: "lib/presentation/app_widget.dart, lib/presentation/boot/startup_loading_app.dart, lib/presentation/pages/**/*.dart, lib/presentation/widgets/**/*.dart, widgetbook/lib/**/*.dart, lib/core/theme/**/*.dart, lib/presentation/managers/**/*.dart, design-tokens/**/*"
 alwaysApply: false
 ---
 

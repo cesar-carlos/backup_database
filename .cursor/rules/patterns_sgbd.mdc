@@ -5,7 +5,7 @@ alwaysApply: false
 
 [Voltar ao índice de padrões](architectural_patterns.mdc)
 
-## 9. Padrão Hexagonal / Generic para SGBDs (PR‑E)
+## 9. Contratos e estratégias de SGBDs
 
 Stack alinhada a **ports** (`IDatabaseConfigRepository<T>`,
 `IDatabaseBackupPort<T>`), **template** de repositório, **estratégia
@@ -22,8 +22,7 @@ genérica** de backup e **DI** centralizado. Decisão registrada em
   específicas). Ainda assim: `RepositoryGuard`, `Failure` semântico,
   `SecureCredentialHelper` — não reintroduzir try/catch de repositório.
 
-### 9.2 `GenericDatabaseBackupStrategy<T>` + `BackupValidationRule` /
-`BackupResultEnricher`
+### 9.2 Estratégia genérica, validação e resultado
 
 - **Prefira** validações pré‑`executeBackup` como
   `BackupValidationRule<T>` (composable, testáveis) e pós‑sucesso como
@@ -41,24 +40,12 @@ genérica** de backup e **DI** centralizado. Decisão registrada em
   `registerSgbd<TConfig, TData, TRepo, TPort, TProvider extends Object>` —
   registra **lazy singleton** do repositório, **lazy singleton** do
   port de backup e **factory** do provider de UI.
-- `registerBackupDatabaseDefaultSgbds` agrupa SQL Server, Sybase e
-  PostgreSQL. Novo SGBD: uma chamada `registerSgbd<...>` (ou inclusão
+- `registerBackupDatabaseDefaultSgbds` agrupa SQL Server, Sybase,
+  PostgreSQL e Firebird. Novo SGBD: uma chamada `registerSgbd<...>` (ou inclusão
   nesse agregador) **depois** de `AppDatabase`, `ProcessService`,
   credenciais e demais dependências do builder estarem no `GetIt`.
 
-### 9.4 Cookbook — novo SGBD (≤ 1 página)
+### 9.4 Novo SGBD
 
-1. **Domain**: `XxxConfig extends DatabaseConnectionConfig`;
-   `IXxxConfigRepository extends IDatabaseConfigRepository<XxxConfig>`;
-   `IXxxBackupService extends IDatabaseBackupPort<XxxConfig>`;
-   `DatabaseType` + metadados de UI se necessário.
-2. **Infrastructure**: tabela Drift + DAO + `schemaVersion`;
-   `XxxConfigRepository extends BaseDatabaseConfigRepository<...>` (ou
-   repo direto com §1); `XxxBackupService` implementando o port.
-3. **Application**:
-   `XxxConfigProvider extends DatabaseConfigProviderBase<XxxConfig>`;
-   `XxxBackupStrategyFactory` + `rules/` + `enrichers/` conforme o caso.
-4. **DI**: `getIt.registerSgbd<XxxConfig, XxxTableData, ...>(...)` em
-   `setupInfrastructureModule` (ou helper equivalente).
-5. **Presentation**: página/dialog de config + integração em schedules;
-   reutilizar `DatabaseConfigDialogShell` / tokens (PR‑C).
+Siga o [roteiro por camada](../../docs/onboarding/adicionar_sgbd.md).
+Para um ajuste isolado, localize o banco no [índice](../../.agents/README.md).

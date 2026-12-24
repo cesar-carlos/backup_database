@@ -102,12 +102,50 @@ Iterable<String> localLinks(String text) sync* {
   }
 }
 
+Iterable<String> checkImplementationIndex(Directory directory) sync* {
+  final index = File(p.join(directory.path, 'README.md'));
+  if (!index.existsSync()) {
+    yield 'Índice ausente: ${index.path}';
+    return;
+  }
+  final listed = <String>{};
+  for (final link in localLinks(index.readAsStringSync())) {
+    if (!listed.add(link)) yield '${index.path}: ficha duplicada $link';
+  }
+  for (final file in directory.listSync(followLinks: false).whereType<File>()) {
+    final name = p.basename(file.path);
+    if (!name.endsWith('.md')) continue;
+    if (name != 'README.md' && !listed.contains(name)) {
+      yield '${file.path}: ficha ausente no índice';
+    }
+    yield* checkLinks(file, file.readAsStringSync());
+  }
+}
+
+Iterable<String> checkLinks(File file, String text) sync* {
+  for (final link in localLinks(text)) {
+    final target = p.normalize(p.join(file.parent.path, link));
+    if (FileSystemEntity.typeSync(target) == FileSystemEntityType.notFound) {
+      yield '${file.path}: link quebrado para $link';
+    }
+  }
+}
+
 Iterable<String> checkRules() sync* {
+  yield* checkImplementationIndex(Directory('.agents'));
   final index = File('$_rules/README.md').readAsStringSync();
   final listed = localLinks(index).toSet();
   final scopes = <String, List<Glob>>{};
   final files = [
     File('AGENTS.md'),
+    File('README.md'),
+    File('docs/README.md'),
+    ...Directory('docs/onboarding')
+        .listSync(followLinks: false)
+        .whereType<File>()
+        .where(
+          (f) => f.path.endsWith('.md'),
+        ),
     ...Directory(_rules).listSync().whereType<File>().where(
       (f) => f.path.endsWith('.mdc') || f.path.endsWith('.md'),
     ),
@@ -123,39 +161,31 @@ Iterable<String> checkRules() sync* {
       }
       if (!listed.contains(name)) yield '$name ausente no README das regras';
     }
-    for (final link in localLinks(text)) {
-      final target = p.normalize(p.join(file.parent.path, link));
-      if (FileSystemEntity.typeSync(target) == FileSystemEntityType.notFound) {
-        yield '${file.path}: link quebrado para $link';
-      }
-    }
+    yield* checkLinks(file, text);
   }
   if (!scopes.containsKey('rules_index.mdc')) yield 'Índice global ausente';
-  const app = {
-    'coding_style',
-    'general_rules',
-    'null_safety',
-    'clean_architecture',
-    'project_specifics',
-    'security',
-    'performance',
-  };
+  const dart = {'coding_style', 'general_rules', 'security'};
+  const app = {...dart, 'clean_architecture'};
+  const execution = {...app, 'project_specifics'};
   const samples = {
     'lib/presentation/widgets/example.dart': {
       'flutter_widgets',
       'ui_ux_design',
       ...app,
     },
-    'lib/infrastructure/repositories/example.dart': {
-      ...app,
+    'lib/presentation/boot/app_bootstrap.dart': execution,
+    'lib/application/services/scheduler_service.dart': execution,
+    'lib/application/services/license_policy_service.dart': app,
+    'lib/infrastructure/external/destinations/ftp/ftp_uploader.dart': execution,
+    'lib/application/providers/remote_schedules_provider.dart': {
+      ...execution,
+      'flutter_widgets',
     },
-    'test/unit/example_test.dart': {
-      'testing',
-      'security',
-      'coding_style',
-      'general_rules',
-      'null_safety',
-    },
+    'lib/infrastructure/socket/server/client_handler.dart': execution,
+    'lib/infrastructure/repositories/example.dart': app,
+    'test/unit/example_test.dart': {...dart, 'testing'},
+    'AGENTS.md': <String>{},
+    '.agents/backup.md': <String>{},
     'docs/README.md': <String>{},
   };
   for (final MapEntry(key: path, value: required) in samples.entries) {
@@ -194,6 +224,6 @@ void main() {
     return;
   }
   stdout.writeln(
-    'Regras e $count arquivos Dart das quatro camadas verificados.',
+    'Regras, índice de implementações e $count arquivos Dart das quatro camadas verificados.',
   );
 }

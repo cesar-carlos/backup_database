@@ -45,7 +45,11 @@ está parado. Consulte [interface e serviço](docs/architecture/service-interfac
 
 ## Desenvolvimento
 
-O projeto usa Flutter 3.50.0 com Dart 3.14.0. Consulte o
+Para alterar um comportamento específico, procure o assunto no
+[índice de implementações](.agents/README.md). Cada ficha indica onde começar,
+o que preservar e quais testes exercitam o fluxo.
+
+A CI usa Flutter 3.50.0 com Dart 3.14.0. Consulte o
 [guia de desenvolvimento](docs/onboarding/development.md) para preparar o SDK,
 o Visual Studio e o ambiente de testes. Na raiz do repositório, em PowerShell, execute
 

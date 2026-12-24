@@ -1,5 +1,9 @@
 # Documentação do Backup Database
 
+Para instalar ou operar, escolha uma tarefa abaixo. Para **alterar código**,
+use o [índice de implementações](../.agents/README.md) no repositório.
+Uma busca como `rg -i 'nbackup' .agents/README.md` leva à ficha do Firebird.
+
 ## Instalar e operar
 
 | Quero… | Consulte |
@@ -35,7 +39,7 @@ Para investigar como o aplicativo gera e verifica os arquivos, consulte os guias
 
 No repositório, consulte também os guias de [scripts](../scripts/README.md),
 [testes de integração](../test/scripts/README.md), [Widgetbook](../widgetbook/README.md)
-e [build do instalador](../installer/README.md). Essas pastas ficam fora de
+e [build do instalador](../installer/README.md). Essas pastas e `.agents/` ficam fora de
 `docs/` e não acompanham a instalação do aplicativo.
 
 ## Histórico e manutenção

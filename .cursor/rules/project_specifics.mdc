@@ -1,6 +1,6 @@
 ---
 description: "Inicialização, serviço, backups, entregas e configuração no Windows"
-globs: "lib/**/*.dart, installer/**/*.ps1, installer/**/*.iss, windows/runner/**/*, pubspec.yaml, .github/workflows/*.yml"
+globs: "lib/main.dart, lib/presentation/boot/**/*.dart, lib/core/config/**/*.dart, lib/core/di/**/*.dart, lib/application/services/*backup*.dart, lib/application/services/*scheduler*.dart, lib/application/services/scheduler/*.dart, lib/application/services/strategies/**/*.dart, lib/application/services/send_file*.dart, lib/application/services/auto_update*.dart, lib/application/services/auto_update/*.dart, lib/application/providers/remote*.dart, lib/application/providers/remote/**/*.dart, lib/application/providers/transfer/**/*.dart, lib/application/providers/scheduler_provider.dart, lib/application/providers/windows_service_provider.dart, lib/domain/use_cases/**/*.dart, lib/infrastructure/external/**/*.dart, lib/infrastructure/cleanup/**/*.dart, lib/infrastructure/destination/**/*.dart, lib/infrastructure/socket/**/*.dart, lib/infrastructure/transfer*.dart, installer/**/*.ps1, installer/**/*.iss, windows/runner/**/*, pubspec.yaml, .github/workflows/*.yml"
 alwaysApply: false
 ---
 

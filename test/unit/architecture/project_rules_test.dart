@@ -1,4 +1,7 @@
+import 'dart:io';
+
 import 'package:flutter_test/flutter_test.dart';
+import 'package:path/path.dart' as p;
 
 import '../../../tools/check_project_rules.dart' as rules;
 
@@ -96,4 +99,48 @@ export 'package:backup_database/presentation/example.dart' show Example;
       );
     },
   );
+
+  group('implementation index', () {
+    late Directory directory;
+
+    void write(String name, String text) {
+      File(p.join(directory.path, name)).writeAsStringSync(text);
+    }
+
+    setUp(() {
+      directory = Directory.systemTemp.createTempSync('implementation-index-');
+      addTearDown(() => directory.deleteSync(recursive: true));
+    });
+
+    test('accepts a listed topic pointing at an existing file', () {
+      write('README.md', '[Backup](backup.md)');
+      write('backup.md', '[Source](source.dart)');
+      write('source.dart', 'void main() {}');
+
+      expect(rules.checkImplementationIndex(directory), isEmpty);
+    });
+
+    test(
+      'reports missing index, duplicate entries, orphans and stale links',
+      () {
+        expect(
+          rules.checkImplementationIndex(directory).single,
+          contains('Índice ausente'),
+        );
+        write('README.md', '[A](a.md) [Again](a.md) [Missing](b.md)');
+        write('a.md', '[Test](old_test.dart)');
+        write('orphan.md', '# Unlisted');
+
+        expect(
+          rules.checkImplementationIndex(directory),
+          unorderedEquals([
+            contains('ficha duplicada a.md'),
+            contains('link quebrado para b.md'),
+            contains('link quebrado para old_test.dart'),
+            contains('orphan.md: ficha ausente'),
+          ]),
+        );
+      },
+    );
+  });
 }
