@@ -1,21 +1,24 @@
-# Operacao do servidor e transferencias
+# Operação do servidor e transferências
 
-Referencia do comportamento implementado. Testes automatizados usam arquivos
-temporarios e transportes simulados; nao substituem homologacao na maquina instalada.
+[Documentação](../README.md) · [Instalação](../install/installation_guide.md) · [Interface e serviço](../architecture/service-interface.md)
 
 ## Abertura, bandeja e encerramento
 
-- A instancia unica no Windows usa controle compartilhado entre sessoes.
-  A abertura automatica duplicada encerra silenciosamente, inclusive no Terminal Server.
-- Em release, falha ao adquirir o controle de instancia nao permite `fail_open`.
-- Uma abertura manual tenta restaurar a janela existente. O Windows Service e
-  headless: nao pode apresentar janela na sessao interativa.
-- Fechar/minimizar para a bandeja exige que ela esteja disponivel; as transicoes
-  sao serializadas para evitar janela invisivel sem forma de restauracao.
-- Sair encerra agendamentos, conexoes, banco e bandeja antes de liberar o controle
-  de instancia. Ha limites de tempo para etapas de limpeza bloqueadas.
+O executor é único entre sessões do Windows. Com o serviço registrado, cada
+sessão pode abrir sua própria interface administrativa. Uma segunda abertura
+manual na mesma sessão tenta restaurar a janela existente. A abertura automática
+da interface com o serviço registrado termina silenciosamente.
 
-## Temporarios e retencao
+O serviço funciona sem janela. Fechar a interface administrativa mantém o
+serviço em execução. Sem serviço, sair da aplicação encerra os agendamentos
+locais, as conexões, o banco e a bandeja antes de liberar o controle de
+instância. Há limites de tempo para as etapas de encerramento.
+
+A aplicação só oculta a janela na bandeja quando o ícone está disponível.
+Em builds de produção, uma falha ao adquirir o controle de instância impede
+a abertura de outra instância (`fail_open` desabilitado).
+
+## Temporários e retenção
 
 A limpeza do servidor consulta historicos em todos os estados, pois uma quebra
 durante o envio em versões antigas podia deixar o backup marcado como concluído.
@@ -137,21 +140,27 @@ conexão e confira se o próximo backup chegou à pasta esperada.
 
 ### Envio de arquivos
 
-Arquivos acima de 5 MiB usam upload resumavel em blocos de 1 MiB. Um ID gerado
-antes do envio e reutilizado nas tentativas da mesma chamada; uma resposta
-perdida pode ser recuperada por consulta ao ID, sem criar outra copia.
+Até 5 MiB, o envio simples reutiliza o ID gerado nas tentativas da mesma
+chamada. Se a resposta se perder, o aplicativo pode consultar esse ID antes
+de enviar novamente.
 
-Tamanho e MD5 devem corresponder ao original. Metadados ausentes provocam nova
-consulta; ausencia persistente retorna falha, sem confirmar sucesso. Arquivo
-com divergencia confirmada tem exclusao tentada e nao e reenviado automaticamente.
+Acima de 5 MiB, o aplicativo envia blocos de 1 MiB e salva o progresso em
+disco. Após uma interrupção, uma nova tentativa pode recuperar a sessão se
+a origem ainda existir e coincidirem a conta, a pasta de destino, o nome,
+o tamanho e o MD5. Uma sessão expirada exige reiniciar o envio.
 
-Cada tentativa usa transporte proprio, encerrado ao terminar, cancelar ou ficar
-dois minutos sem progresso. Permissao negada nao e repetida; limites de requisicoes
-e falhas transitorias podem ser repetidos. Cancelar apos o servidor concluir pode
-deixar um arquivo remoto completo. O ID e a sessao nao sao persistidos entre
-reinicios do aplicativo: nao ha promessa de retomada apos reiniciar o processo.
+A confirmação exige que tamanho e MD5 correspondam ao original. Se faltarem
+metadados, o aplicativo consulta o Drive novamente. A ausência persistente
+impede confirmar o sucesso. Se houver divergência, o aplicativo tenta apagar
+o arquivo divergente e não repete o envio automaticamente.
 
-## Atualizacao e diagnostico
+Cada tentativa usa uma conexão própria, encerrada ao terminar, cancelar ou
+ficar dois minutos sem progresso. Falhas transitórias e limites de requisições
+podem gerar novas tentativas. Uma recusa de permissão encerra a tentativa.
+Se o servidor já tiver concluído o envio quando ocorrer o cancelamento,
+confira se o arquivo permaneceu no destino.
+
+## Atualização e diagnóstico
 
 ### Rejeicao do processo na comunicacao local
 
@@ -208,12 +217,16 @@ Veja [auto update](../install/auto_update_setup.md) e
 registre modo de execucao, versao, etapa e mensagem de erro; nao publique tokens,
 senhas ou o conteudo completo do `.env`.
 
+## Recuperação após falhas de envio
+
 Os logs FTP ocultam comandos de autenticacao e ecos das credenciais conhecidas.
 Depois de falhas transitorias, a protecao de disponibilidade dos destinos
 FTP, Google Drive, Dropbox e Nextcloud permite uma tentativa de recuperacao por
 vez. Cancelamento, falha de integridade, configuracao invalida ou excecao durante
 essa tentativa liberam a reserva; nao deixam o destino bloqueado indefinidamente.
 Erros nao transitorios nao contam como sucesso nem como falha de conectividade.
+
+### Dropbox e retomada de uploads
 
 No Dropbox, uma repeticao apos perda da resposta usa o mesmo caminho com
 `mode=overwrite` e `autorename=false`, tanto no envio simples quanto no commit

@@ -6,6 +6,8 @@ import 'package:backup_database/infrastructure/external/oauth/oauth_session_lock
 import 'package:flutter_test/flutter_test.dart';
 import 'package:mocktail/mocktail.dart';
 
+import '../../../../support/python_process.dart';
+
 class _Handle extends Mock implements RandomAccessFile {}
 
 void main() {
@@ -140,8 +142,7 @@ void main() {
             ' sys.stdin.readline()\n'
             ' f.seek(0)\n'
             ' msvcrt.locking(f.fileno(), msvcrt.LK_UNLCK, 1)\n';
-        final child = await Process.start('py', [
-          '-3',
+        final child = await startPython([
           '-u',
           '-c',
           script,

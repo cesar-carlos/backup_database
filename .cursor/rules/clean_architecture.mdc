@@ -1,43 +1,27 @@
 ---
-description: Clean Architecture - Generic dependency and layer boundary rules
-globs: ["lib/**/*.dart"]
-alwaysApply: true
+description: "Fronteiras de dependência, contratos e composição no aplicativo"
+globs: "lib/**/*.dart"
+alwaysApply: false
 ---
 
-# Clean Architecture (Generic)
+# Clean Architecture por camada
 
-## Layers
+Siga o [ADR-005](../../docs/adr/005-layer-first-code-organization.md).
+Agrupe por funcionalidade dentro das camadas existentes.
 
-- **Domain**: pure business rules (no Flutter, no IO, no infrastructure)
-- **Application**: orchestration/use-case coordination (depends on Domain + Core)
-- **Infrastructure**: implementations (depends on Domain + Core)
-- **Presentation**: UI/state (depends on Application + Domain + Core)
-- **Core/Shared**: cross-cutting code (no dependency on business layers)
+| Camada em `lib/` | Responsabilidade | Dependências internas além da própria camada |
+| --- | --- | --- |
+| `domain` | Entidades, objetos de valor, contratos e casos de uso | Tipos neutros de `core` e `shared` |
+| `application` | Orquestração, estratégias, DTOs e providers de aplicação | Domínio e utilitários neutros |
+| `infrastructure` | Drift, DAOs, repositórios, processos, rede e integrações do Windows | Domínio e utilitários neutros |
+| `presentation` | Páginas, widgets, estado de tela e eventos da interface | Aplicação, domínio e recursos de UI de `core` e `shared` |
 
-## Dependency Rules (imports)
-
-- ✅ **Domain**
-  - may import only **core/shared** and other domain files
-  - must not import **application/infrastructure/presentation**
-  - must not import Flutter/framework packages
-
-- ✅ **Application**
-  - may import **domain** and **core**
-  - must not import **infrastructure** or **presentation**
-  - depends on **interfaces** from Domain (DIP)
-
-- ✅ **Infrastructure**
-  - may import **domain** and **core**
-  - must not import **application** or **presentation**
-  - implements **Domain interfaces** (repositories, data sources contracts)
-
-- ✅ **Presentation**
-  - may import **application**, **domain**, and **core**
-  - must not import **infrastructure**
-  - contains UI concerns only (rendering + UI state)
-
-## Guidance
-
-- Prefer **small, focused** entities/use cases/services (SRP)
-- Keep Domain **technology-agnostic**
-- Push side effects (IO, DB, network) to Infrastructure
+- Declare capacidades externas em `domain/services/` e persistência em
+  `domain/repositories/`. Mantenha o domínio livre de Flutter, armazenamento e rede.
+- Injete por construtor. Registre tipos concretos em `lib/core/di/`. Domínio e
+  aplicação não acessam GetIt nem importam a composição por reexportação.
+- Mantenha decisões de negócio fora de `build`. Compartilhe a execução entre
+  interface e serviço. Confira consumidores e testes antes de mudar assinaturas.
+- Confira imports, exports e diretivas condicionais com `dart tools/check_project_rules.dart`.
+  Para casos específicos, veja [inicialização](../../.agents/inicio.md),
+  [operações remotas](../../.agents/remoto.md) ou [licenças](../../.agents/licenca.md).

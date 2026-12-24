@@ -6,6 +6,7 @@ import 'package:backup_database/core/constants/app_constants.dart';
 import 'package:backup_database/core/errors/failure_codes.dart';
 import 'package:backup_database/core/errors/google_drive_failure.dart';
 import 'package:backup_database/core/utils/logger_service.dart';
+import 'package:backup_database/domain/services/i_google_auth_service.dart';
 import 'package:backup_database/domain/services/i_secure_credential_service.dart';
 import 'package:backup_database/infrastructure/external/google/google_oauth_config_store.dart';
 import 'package:backup_database/infrastructure/external/google/google_oauth_failure_diagnostics.dart';
@@ -18,38 +19,10 @@ import 'package:oauth2_client/google_oauth2_client.dart';
 import 'package:result_dart/result_dart.dart' as rd;
 import 'package:uuid/uuid.dart';
 
-class GoogleAuthResult {
-  const GoogleAuthResult({
-    required this.accessToken,
-    required this.email,
-    this.refreshToken,
-    this.expirationDate,
-  });
+export 'package:backup_database/domain/services/i_google_auth_service.dart'
+    show GoogleAuthResult;
 
-  factory GoogleAuthResult.fromJson(Map<String, dynamic> json) {
-    return GoogleAuthResult(
-      accessToken: json['accessToken'] as String,
-      refreshToken: json['refreshToken'] as String?,
-      email: json['email'] as String,
-      expirationDate: json['expirationDate'] != null
-          ? DateTime.parse(json['expirationDate'] as String)
-          : null,
-    );
-  }
-  final String accessToken;
-  final String? refreshToken;
-  final String email;
-  final DateTime? expirationDate;
-
-  Map<String, dynamic> toJson() => {
-    'accessToken': accessToken,
-    'refreshToken': refreshToken,
-    'email': email,
-    'expirationDate': expirationDate?.toIso8601String(),
-  };
-}
-
-class GoogleAuthService {
+class GoogleAuthService implements IGoogleAuthService {
   GoogleAuthService(
     this._secureCredentialService, {
     this.httpClient,
@@ -69,6 +42,7 @@ class GoogleAuthService {
   Map<String, dynamic>? _tokenSnapshot;
 
   final http.Client? httpClient;
+  @override
   final GoogleOAuthConfigStore? configurationStore;
   Future<void>? _headlessInitialization;
   final Duration requestTimeout;
@@ -121,6 +95,7 @@ class GoogleAuthService {
 
   bool _isInitialized = false;
 
+  @override
   Future<void> initialize({
     required String clientId,
     String? clientSecret,
@@ -143,6 +118,7 @@ class GoogleAuthService {
     LoggerService.info('GoogleAuthService inicializado');
   }
 
+  @override
   Future<rd.Result<GoogleAuthResult>> signIn() async {
     if (_loginPending) {
       return const rd.Failure(
@@ -379,6 +355,7 @@ class GoogleAuthService {
     }
   }
 
+  @override
   Future<rd.Result<GoogleAuthResult>> signInSilently({
     bool forceRefresh = false,
   }) async {
@@ -580,6 +557,7 @@ class GoogleAuthService {
     }
   }
 
+  @override
   Future<void> signOut() {
     final pending = _logoutInFlight;
     if (pending != null) {
@@ -603,10 +581,13 @@ class GoogleAuthService {
     LoggerService.info('Desconectado do Google');
   }
 
+  @override
   bool get isSignedIn => _cachedAccessToken != null && _cachedEmail != null;
 
+  @override
   String? get currentUserEmail => _cachedEmail;
 
+  @override
   String? get accessToken => _cachedAccessToken;
 
   bool _isTokenExpired() {

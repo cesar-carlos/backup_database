@@ -1,164 +1,124 @@
-# Execucao remota (servidor socket)
+# Execução remota entre cliente e servidor
 
-Contrato vivo do modo `server` / `client`: protocolo TCP, handlers e
-invariantes. Leia isto para saber **como o produto funciona hoje**.
+Para localizar uma implementação, escolha [sessão e protocolo](../../.agents/protocolo.md),
+[execução](../../.agents/remoto.md), [fila](../../.agents/fila.md),
+[cadastros](../../.agents/cadastro-remoto.md) ou [download](../../.agents/download.md).
+O IPC da [interface administrativa](../architecture/service-interface.md)
+é um canal local separado do TCP remoto.
 
-Planos datados em `docs/notes/` sao historico. ADRs 001–003 e 017
-explicam o *por que*; este arquivo descreve o *o que esta no codigo*.
+## Protocolo
 
-Atualizado em: 2026-08-30.
-
-## Baseline
-
-| Metrica | Valor |
+| Contrato | Fonte e comportamento |
 | --- | --- |
-| Drift `schemaVersion` | **36** (v34 watchdog/fila/`runId` em transferencias; v35 audit persistente; v36 `licenses.not_before`) |
-| `kCurrentWireVersion` | `1` (header binario 16 bytes + CRC32) |
-| `kCurrentProtocolVersion` | **2** (aditivo Firebird remoto; PR-6 nao bumpou versao logica) |
-| Capability flags | 6 (`supportsRunId`, `supportsResume`, `supportsArtifactRetention`, `supportsChunkAck`, `supportsExecutionQueue`, `supportsFirebird`) + `supportsAsyncStart` |
-| `maxConcurrentBackups` | `1` (constante permanente em v1; mudar exige ADR) |
-| Idempotency TTL | 1 h (`IdempotencyPolicy.defaultTtl`), persistido em Drift |
+| Versões | [Constantes](../../lib/core/constants/protocol_versions.dart) com versão binária 1 e versão lógica 2. A versão lógica inclui Firebird. |
+| Quadro binário | [BinaryProtocol](../../lib/infrastructure/protocol/binary_protocol.dart) usa cabeçalho de 16 bytes e CRC32. |
+| Identificadores | Acrescente tipos ao fim de [MessageType](../../lib/domain/entities/remote/message_types.dart) para preservar os índices existentes. |
+| Respostas | Em `lib/infrastructure/protocol/`, `response_envelope.dart` encapsula o sucesso de inspeções com `success` e `statusCode`. `status_codes.dart` associa [ErrorCode](../../lib/domain/entities/remote/error_codes.dart) ao status e à possibilidade de nova tentativa. |
+| Formato | Confira os [goldens de mensagens](../../test/golden/protocol/README.md) ao alterar campos ou envelopes. |
+| Persistência | [Drift](../../lib/infrastructure/datasources/local/database.dart) incorporou fila, watchdog e `runId` nas transferências na v34, auditoria na v35 e `not_before` de licenças na v36. |
 
-`supportsChunkAck` e anunciado pelo servidor, mas o cliente **nao**
-implementa janela deslizante — ver [ADR-017](../adr/017-defer-file-transfer-sliding-window.md).
+O [servidor](../../lib/infrastructure/socket/server/capabilities_message_handler.dart)
+anuncia `supportsRunId`, `supportsResume`, `supportsArtifactRetention` e
+`supportsExecutionQueue`. O [construtor da resposta](../../lib/infrastructure/protocol/capabilities_messages.dart)
+habilita `supportsAsyncStart` por padrão. `supportsFirebird` depende da configuração.
+O servidor envia **`supportsChunkAck: false`**. A transferência segue o
+[ADR-002](../adr/002-transferencia-v1-streaming-sem-fileack.md).
 
-## Como o servidor se organiza
+## Cliente
 
-Tres pastas, uma responsabilidade cada:
+Os providers recebem interfaces de [operações remotas](../../lib/domain/services/remote_operations.dart).
+A [composição](../../lib/core/di/presentation_module.dart) injeta
+[ConnectionManager](../../lib/infrastructure/socket/client/connection_manager.dart).
+Os tipos compartilhados ficam no [domínio](../../lib/domain/entities/remote/).
+A infraestrutura codifica as mensagens e mantém o socket.
 
-| Pasta | Papel |
+| Operação | Contrato | Implementação em `lib/infrastructure/socket/client/` |
+| --- | --- | --- |
+| Sessão e métricas | `IRemoteSession`, `IRemoteMetrics` | `remote_session_rpc.dart`, `remote_diagnostics_rpc.dart` |
+| Bancos | `IRemoteDatabases` | `remote_database_config_rpc.dart` |
+| Agendas, execução e diagnóstico | `IRemoteSchedules` | `remote_schedule_rpc.dart`, `remote_backup_stream_client.dart`, `remote_diagnostics_rpc.dart` |
+| Download | `IRemoteFiles` | `remote_file_transfer_client.dart`, `file_transfer_resume_metadata_store.dart` |
+
+O [coordenador](../../lib/application/providers/remote/remote_schedule_execution_coordinator.dart)
+usa `startRemoteBackup` quando há suporte a `runId`. O caminho legado
+`executeSchedule` continua disponível para pares sem esse recurso.
+O [histórico de transferências](../../lib/domain/repositories/i_file_transfer_history.dart)
+tem contrato próprio, implementado por `FileTransferDao`.
+
+## Servidor
+
+`TcpSocketServer` encaminha as mensagens após as verificações de
+`ClientHandler`. Localize o trecho em [socket/server](../../lib/infrastructure/socket/server/).
+
+| Área | Arquivos ou símbolos |
 | --- | --- |
-| `lib/infrastructure/protocol/` | Contrato: `MessageType`, payloads, `ErrorCode`, envelope, versoes, idempotencia |
-| `lib/infrastructure/socket/server/` | Aceita conexoes, autentica, roteia, executa, filas, staging, telemetria |
-| `lib/infrastructure/socket/client/` | Cliente: `ConnectionManager` (fachada) + RPCs por dominio |
-
-A fachada GetIt **nao muda** quando um handler interno e extraido.
-Novos tipos de protocolo entram no fim do `MessageType` (wire-compat).
-
-### Protocolo
-
-| Arquivo | Responsabilidade |
-| --- | --- |
-| `binary_protocol.dart` | Wire format. Rejeita wire version desconhecida. |
-| `protocol_versions.dart` | `kCurrentWireVersion`, `kCurrentProtocolVersion`, `isWireVersionSupported` |
-| `message.dart`, `message_types.dart` | Envelope + enum (70 tipos; `backupCancelled` e o mais recente) |
-| `error_codes.dart` | 30 `ErrorCode` (auth, IO, staging, fila, watchdog, estado, protocolo) |
-| `status_codes.dart` | `ErrorCode` → HTTP-like + `isRetryable` |
-| `response_envelope.dart` | `wrapSuccessResponse` nas respostas de inspecao |
-| `idempotency_policy.dart` | 8 tipos mutaveis exigem `idempotencyKey` |
-| `idempotency_store.dart` | `DriftIdempotencyStore` — sobrevive a restart |
-| `capabilities_messages.dart` | Flags `supports*` + `chunkSize` / `compression` / `serverTimeUtc` |
-| `execution_messages.dart` | `startBackup` / `cancelBackup` nao-bloqueantes |
-| `schedule_messages.dart` | Eventos de progresso, inclusive `backupCancelled` |
-| `file_transfer_messages.dart` | Chunks + resume + `runId` opcional |
-| `diagnostics_messages.dart` | Logs, erro, metadata de artefato, cleanup de staging |
-
-### Servidor
-
-`TcpSocketServer` roteia para handlers. Autenticacao, rate limit e
-validacao de payload ficam no `ClientHandler` **antes** do dispatch.
-
-| Area | Arquivos |
-| --- | --- |
-| Handshake | `server_authentication.dart`, `capabilities_message_handler.dart`, `session_message_handler.dart`, `health_message_handler.dart`, `preflight_message_handler.dart` |
-| Execucao | `execution_message_handler.dart`, `execution_state_machine.dart` (`enforceTransition` **e chamado**), `remote_execution_registry.dart`, `execution_event_sequencer.dart` |
-| Fila | `execution_queue_service.dart` (FIFO, dedup por `scheduleId`, `maxQueueSize=50`, TTL 30 min), `execution_queue_housekeeping_scheduler.dart`, `queue_event_bus.dart` |
-| Schedule | `schedule_message_handler.dart` (legado bloqueante `executeSchedule`), `schedule_crud_message_handler.dart` |
-| Banco remoto | `database_config_message_handler.dart`, `real_database_config_store.dart`, `real_database_connection_prober.dart` |
-| Transferencia | `file_transfer_message_handler.dart`, `remote_staging_artifact_ttl.dart` (TTL 24 h → `410 ARTIFACT_EXPIRED`) |
-| Diagnostico | `diagnostics_message_handler.dart`, `real_diagnostics_provider.dart` |
-| Observabilidade | `socket_server_telemetry.dart`, `audit_retention_scheduler.dart` (30 dias), `socket_rate_limiter.dart` |
-| Preflight | `server_preflight_checks.dart`: `compression_tool`, `temp_dir_writable`, `disk_space`, `sybase_log_backup` |
-
-### Cliente
-
-`ConnectionManager` continua sendo a API de UI/providers. A implementacao
-esta fatiada em:
-
-- `remote_session_rpc.dart` — capabilities, health, session, preflight
-- `remote_schedule_rpc.dart` — CRUD de schedule remoto
-- `remote_database_config_rpc.dart` — CRUD de config de banco
-- `remote_backup_stream_client.dart` — `startRemoteBackup`, eventos, cancel
-- `remote_diagnostics_rpc.dart` — logs, artifact, cleanup de staging
-- `remote_file_transfer_client.dart` — download com resume
-- `backup_event_deduplicator.dart` — dedup por `eventId` + `sequence`
-- `file_transfer_resume_metadata_store.dart` — resume valida `runId`
-
-Fluxo moderno: `startRemoteBackup` (nao-bloqueante). `executeSchedule`
-legado permanece para servidor/cliente `v1` sem `supportsRunId`.
-
-### Scheduler no host servidor
-
-- `SchedulerService` + `scheduler/scheduler_watchdog.dart`: heartbeat
-  10 min sem progresso → `RUN_WATCHDOG_TIMEOUT`; duracao > 6 h →
-  `RUN_HARD_TIMEOUT`.
-- Reconcile de `running` > 24 h no boot.
-- `executionOrigin` `local` vs `remoteCommand` (ADR-001).
-- Timer local desligavel via `local_schedule_timer_enabled`.
+| Sessão | `server_authentication.dart`, `capabilities_message_handler.dart`, `session_message_handler.dart`, `health_message_handler.dart` |
+| Pré-requisitos | `buildServerPreflightChecks` em `server_preflight_checks.dart` avalia compressão, escrita temporária, disco e log Sybase |
+| Execução | `execution_message_handler.dart`, `execution_state_machine.dart`, `remote_execution_registry.dart`, `execution_event_sequencer.dart` |
+| Fila | `execution_queue_service.dart`, `execution_queue_persistence.dart`, `execution_queue_housekeeping_scheduler.dart`, `queue_event_bus.dart` |
+| Agendas | `schedule_crud_message_handler.dart` e `schedule_message_handler.dart` para o fluxo legado |
+| Bancos | `database_config_message_handler.dart`, `real_database_config_store.dart`, `real_database_connection_prober.dart` |
+| Arquivos | `file_transfer_message_handler.dart`, `remote_staging_artifact_ttl.dart` |
+| Diagnóstico | `diagnostics_message_handler.dart`, `real_diagnostics_provider.dart`, `socket_server_telemetry.dart` |
+| Auditoria | `audit_retention_scheduler.dart` aplica retenção de 30 dias aos comandos mutáveis |
 
 ## Invariantes
 
-1. Mensagem operacional pre-auth → `401 NOT_AUTHENTICATED` (allowlist:
-   `authRequest`, `heartbeat`, `disconnect`, `error`).
-2. Resposta de inspecao carrega `statusCode` + `success`.
-3. Todo erro carrega `errorCode` + `statusCode`.
-4. Wire version desconhecida → `UNSUPPORTED_PROTOCOL_VERSION` + disconnect.
-5. Payload acima do limite do tipo → `PAYLOAD_TOO_LARGE` + disconnect.
-6. Rate limit → `429 RATE_LIMIT_EXCEEDED` com `retryAfterSeconds`.
-7. Backup ja `running` + `queueIfBusy=false` → `409 BACKUP_ALREADY_RUNNING`.
-8. Backup ja `running` + `queueIfBusy=true` → enfileira ou `503 QUEUE_FULL`.
-9. Oito comandos mutaveis exigem `idempotencyKey`; repeticao no TTL
-   devolve o mesmo resultado (sobrevive a restart).
-10. `attachRemoteBackupListener(runId)` reconstroi eventos apos reconnect.
-11. Artefato > 24 h (ou TTL custom) → `410 ARTIFACT_EXPIRED`.
-12. Staging ≥ 10 GiB → `503 STAGING_FULL` em `startBackup`. ≥ 5 GiB →
-    health `degraded`.
-13. Eventos de backup carregam `runId`, `eventId`, `sequence`. Cancel
-    manual publica **`backupCancelled`**, nao `backupFailed`.
-14. Firebird remoto sem `supportsFirebird` → `400 UNSUPPORTED_DATABASE_TYPE`.
-15. Cleanup de staging e **remoto** (`cleanupRemoteStaging`). O cliente
-    nao apaga staging local do servidor.
-16. Transicao invalida de execucao → `409 INVALID_STATE_TRANSITION`.
-17. Item `queued` sem drain em 30 min → `410 QUEUED_TTL_EXPIRED`.
-18. Resume de download descarta parcial se `runId` da metadata diferir.
+### Autorização e falhas
 
-## PR-6 (entregue)
+- O [ClientHandler](../../lib/infrastructure/socket/server/client_handler.dart)
+  exige autenticação para operações. Antes dela, trata a negociação,
+  `heartbeat`, `disconnect` e `error`. Comandos operacionais recebem
+  `401 NOT_AUTHENTICATED`.
+- Erros do protocolo incluem `errorCode` e `statusCode`. Versão binária
+  desconhecida ou payload excessivo causam desconexão com
+  `UNSUPPORTED_PROTOCOL_VERSION` ou `PAYLOAD_TOO_LARGE`.
+- O limite por cliente retorna `429 RATE_LIMIT_EXCEEDED` com `retryAfterSeconds`.
+  Firebird sem suporte retorna `400 UNSUPPORTED_DATABASE_TYPE`.
+- Os oito tipos em [keyRequiredTypes](../../lib/infrastructure/protocol/idempotency_policy.dart)
+  exigem `idempotencyKey`. A resposta persiste em Drift e pode ser reutilizada
+  por uma hora, inclusive após reinício.
 
-A auditoria de 2026-05-27 listou A1–A8 como abertos. Todos estao no
-codigo (schema v34–v35 + testes em `test/integration/pr6_resilience_test.dart`):
+### Fila, progresso e cancelamento
 
-| Item | Entrega |
-| --- | --- |
-| A1 `enforceTransition` | Chamado em start/cancel/drain de `ExecutionMessageHandler` |
-| A2 `backupCancelled` | `MessageType.backupCancelled` + notifier `onCancelled` |
-| A3 Watchdog runtime | `SchedulerWatchdog` + `lastProgressAt` |
-| A4 TTL da fila | `expiresAt` + housekeeping no bootstrap do servico |
-| A5 `runId` em transferencia | Coluna Drift + validacao no resume metadata |
-| A6 Audit persistente | `MutableCommandAuditTable` + retencao 30 dias |
-| A7 Preflight Sybase log | Check `sybase_log_backup` em `buildServerPreflightChecks` |
-| A8 Testes de resiliencia | Fila concorrente, restart da fila, resume com `runId` distinto |
+- Há um executor. Se estiver ocupado, `queueIfBusy=false` devolve
+  `409 BACKUP_ALREADY_RUNNING`. Com `true` a fila FIFO aceita o item ou
+  devolve `503 QUEUE_FULL`. O limite padrão é 50, com deduplicação por
+  `scheduleId`. Após 30 minutos na fila, o item expira com `410 QUEUED_TTL_EXPIRED`.
+- `enforceTransition` protege início, cancelamento e retirada da fila.
+  Uma transição inválida gera `409 INVALID_STATE_TRANSITION`.
+- Eventos carregam `runId`, `eventId` e `sequence`. Ao reconectar,
+  `attachRemoteBackupListener(runId: …, onProgress: …)` retoma a escuta. O cliente elimina
+  duplicatas. O cancelamento manual publica `backupCancelled`.
+- O [agendador](../../lib/application/services/scheduler_service.dart)
+  distingue `local` e `remoteCommand`. A preferência `local_schedule_timer_enabled`
+  controla o timer local. O [watchdog](../../lib/application/services/scheduler/scheduler_watchdog.dart)
+  observa 10 minutos sem progresso (`RUN_WATCHDOG_TIMEOUT`) e duração de 6 horas
+  (`RUN_HARD_TIMEOUT`). Na inicialização, o agendador reconcilia execuções
+  abertas há mais de 24 horas. Veja os [limites](../../lib/core/constants/backup_constants.dart).
+
+### Arquivos e retomada
+
+- Pela [política de espaço](../../lib/infrastructure/utils/staging_usage_policy.dart),
+  5 GiB de uso no staging degradam a saúde. A partir de 10 GiB, `startBackup`
+  recebe `503 STAGING_FULL`.
+- O artefato expira pelo horário de modificação, por padrão após 24 horas
+  (`410 ARTIFACT_EXPIRED`). O cliente pede a limpeza ao servidor por
+  `cleanupRemoteStaging`.
+- Se o `runId` dos metadados diferir, descarte o download parcial.
+  O [teste de resiliência](../../test/integration/pr6_resilience_test.dart)
+  cobre esse caso, concorrência e reinício da fila.
 
 ## Fora do contrato atual
 
-Nao implementar sem ADR (ou PR dedicado, no caso de remocao ja
-ratificada):
+Alterar o executor único, introduzir confirmação por bloco ou janela
+deslizante, limitar por endpoint ou migrar o transporte para WebSocket
+exige um novo ADR. Preserve `executeSchedule` até uma remoção
+dedicada. Códigos de planos antigos como `QUEUED_BACKUP_NOT_FOUND`,
+`PRECONDITION_FAILED`, `FEATURE_NOT_AVAILABLE` e `DB_CONNECTION_TEST_FAILED`
+não fazem parte do contrato atual.
 
-- `maxConcurrentBackups > 1`
-- Remover `executeSchedule` legado (ainda necessario para cliente v1)
-- Sliding window / `fileAck` (ADR-017, adiado)
-- Rate limit por endpoint (hoje e por cliente)
-- Cliente v3 com WebSocket no lugar do stream binario
-- `ErrorCode`s do plano original sem equivalente real:
-  `QUEUED_BACKUP_NOT_FOUND`, `PRECONDITION_FAILED`,
-  `FEATURE_NOT_AVAILABLE`, `DB_CONNECTION_TEST_FAILED`
-
-## Onde aprofundar
-
-| Assunto | Documento |
-| --- | --- |
-| Scheduler hibrido | [ADR-001](../adr/001-modelo-hibrido-scheduler.md) |
-| Transferencia sem `fileAck` | [ADR-002](../adr/002-transferencia-v1-streaming-sem-fileack.md) |
-| Versionamento wire vs logico | [ADR-003](../adr/003-versionamento-protocolo.md) |
-| Sliding window adiado | [ADR-017](../adr/017-defer-file-transfer-sliding-window.md) |
-| Goldens do envelope JSON | `test/golden/protocol/README.md` |
-| Plano original (historico) | `docs/notes/archive/` |
+Consulte as decisões de [agendamento](../adr/001-modelo-hibrido-scheduler.md),
+[versionamento](../adr/003-versionamento-protocolo.md) e
+[janela deslizante](../adr/017-defer-file-transfer-sliding-window.md)
+ao rever uma dessas escolhas.

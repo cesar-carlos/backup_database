@@ -8,6 +8,7 @@ import 'package:backup_database/core/config/app_mode.dart';
 import 'package:backup_database/core/config/environment_loader.dart';
 import 'package:backup_database/core/config/execution_ownership.dart';
 import 'package:backup_database/core/constants/license_constants.dart';
+import 'package:backup_database/core/di/license_decoder_factory.dart';
 import 'package:backup_database/core/encryption/encryption_service.dart';
 import 'package:backup_database/core/errors/failure.dart';
 import 'package:backup_database/core/logging/logging.dart';
@@ -25,7 +26,6 @@ import 'package:backup_database/infrastructure/datasources/local/database_config
 import 'package:backup_database/infrastructure/datasources/local/database_migration_224.dart';
 import 'package:backup_database/infrastructure/external/external.dart';
 import 'package:backup_database/infrastructure/http/api_client.dart';
-import 'package:backup_database/infrastructure/license/license_decoder_factory.dart';
 import 'package:backup_database/infrastructure/license/revocation_list_issued_at_store.dart';
 import 'package:backup_database/infrastructure/license/signed_revocation_list_service.dart';
 import 'package:backup_database/infrastructure/security/machine_scope_secure_credential_service.dart';

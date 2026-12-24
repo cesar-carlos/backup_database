@@ -1726,5 +1726,5 @@ identidade visual automaticamente graças aos tokens.
 - Plano de Firebird: [`plano_suporte_firebird_2026-04-19.md`](./plano_suporte_firebird_2026-04-19.md)
 - Plano de execução remota cliente↔servidor: [`plano_cliente_recursos_servidor_execucao_remota_2026-02-21.md`](./plano_cliente_recursos_servidor_execucao_remota_2026-02-21.md)
 - Auditoria de qualidade prévia: [`auditoria_qualidade_2026-04-18.md`](./auditoria_qualidade_2026-04-18.md)
-- Rule de padrões arquiteturais: [`.cursor/rules/architectural_patterns.mdc`](../../.cursor/rules/architectural_patterns.mdc)
-- Rule de Clean Architecture: [`.cursor/rules/clean_architecture.mdc`](../../.cursor/rules/clean_architecture.mdc)
+- Rule de padrões arquiteturais: [`.cursor/rules/architectural_patterns.mdc`](../../../.cursor/rules/architectural_patterns.mdc)
+- Rule de Clean Architecture: [`.cursor/rules/clean_architecture.mdc`](../../../.cursor/rules/clean_architecture.mdc)

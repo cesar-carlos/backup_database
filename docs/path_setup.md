@@ -1,164 +1,76 @@
-# Configuracao do PATH no Windows
+# Configurar o PATH no Windows
 
-Este guia explica como adicionar ao PATH as ferramentas externas usadas pelo
-Backup Database. Sem isso, a aplicacao nao consegue localizar CLIs como
-`sqlcmd`, `pg_basebackup`, `dbbackup` ou `gbak`.
+[Documentação](README.md) · [Requisitos por banco](requirements.md) · [Instalação](install/installation_guide.md)
 
-## Quando voce precisa deste guia
+Quando o aplicativo não encontra uma ferramenta, confira o PATH da máquina
+que executa o backup. Se o serviço estiver instalado, uma alteração apenas
+no perfil do usuário pode não chegar à conta do serviço.
 
-Consulte este documento quando:
+## 1. Localizar os executáveis
 
-- o app informar que uma ferramenta nao foi encontrada no PATH
-- o teste de conexao falhar por ausencia de executavel
-- o script `check_dependencies.ps1` apontar ferramenta ausente
+Consulte os [requisitos por operação](requirements.md) e procure o arquivo
+`.exe` no Explorador. Copie o caminho da pasta que contém o arquivo.
+Os exemplos abaixo variam conforme a versão e a instalação.
 
-## Como editar o PATH
+| Banco | Exemplo de pasta |
+| --- | --- |
+| SQL Server | `C:\Program Files\Microsoft SQL Server\Client SDK\ODBC\170\Tools\Binn` |
+| Sybase SQL Anywhere | `C:\Program Files\SAP\SQL Anywhere 17\Bin64` |
+| PostgreSQL | `C:\Program Files\PostgreSQL\16\bin` |
+| Firebird | `C:\Program Files\Firebird\Firebird_4_0` ou `C:\Program Files\Firebird\Firebird_2_5\bin` |
 
-### Metodo 1: interface grafica
+## 2. Adicionar a pasta ao PATH do sistema
 
-1. Abra `Sistema`.
-2. Entre em `Configuracoes avancadas do sistema`.
-3. Na aba `Avancado`, clique em `Variaveis de Ambiente`.
-4. Em `Variaveis do sistema`, edite `Path`.
-5. Adicione a pasta da ferramenta, nao o executavel individual.
-6. Confirme as janelas e reabra o terminal ou o aplicativo.
+Escolha um dos métodos. Ambos exigem permissão de administrador.
 
-### Metodo 2: PowerShell (administrador)
+**Pela interface do Windows**
 
-```powershell
-[Environment]::SetEnvironmentVariable(
-    "Path",
-    [Environment]::GetEnvironmentVariable("Path", "Machine") +
-        ";C:\Caminho\Da\Ferramenta",
-    "Machine"
-)
-```
+1. Abra **Configurações avançadas do sistema**.
+2. Na aba **Avançado**, abra **Variáveis de Ambiente**.
+3. Em **Variáveis do sistema**, edite **Path**.
+4. Adicione a pasta como uma nova entrada e preserve as existentes.
+5. Confirme as alterações em todas as janelas.
 
-Nao use setx para reconstruir o PATH a partir do ambiente do processo;
-use as variaveis de sistema na interface ou no PowerShell acima.
+**Pelo PowerShell**
 
-## Caminhos comuns por banco
-
-### SQL Server
-
-Ferramenta minima: `sqlcmd`
-
-Caminhos comuns:
-
-```text
-C:\Program Files\Microsoft SQL Server\Client SDK\ODBC\170\Tools\Binn
-C:\Program Files\Microsoft SQL Server\Client SDK\ODBC\130\Tools\Binn
-C:\Program Files\Microsoft SQL Server Client SDK\ODBC\170\Tools\Binn
-```
-
-### Sybase SQL Anywhere
-
-Ferramentas principais: `dbisql`, `dbbackup`
-
-Caminhos comuns:
-
-```text
-C:\Program Files\SAP\SQL Anywhere 17\Bin64
-C:\Program Files\SAP\SQL Anywhere 16\Bin64
-C:\Program Files\SQL Anywhere 12\Bin64
-C:\Program Files\SQL Anywhere 11\Bin64
-```
-
-### PostgreSQL
-
-Ferramentas principais: `psql`, `pg_basebackup`, `pg_verifybackup`
-
-Caminhos comuns:
-
-```text
-C:\Program Files\PostgreSQL\16\bin
-C:\Program Files\PostgreSQL\15\bin
-C:\Program Files\PostgreSQL\14\bin
-```
-
-### Firebird
-
-Ferramentas principais: `gbak`, `nbackup`, `gstat`, `isql`
-
-Caminhos comuns:
-
-```text
-C:\Program Files\Firebird\Firebird_5_0
-C:\Program Files\Firebird\Firebird_4_0
-C:\Program Files\Firebird\Firebird_3_0
-C:\Program Files\Firebird\Firebird_2_5\bin
-```
-
-Observacao: em algumas instalacoes o executavel fica na raiz da pasta do
-produto; em outras, dentro de `bin`. Adicione exatamente a pasta onde os
-executaveis estao.
-
-## Como localizar a pasta certa
-
-1. Abra o Explorador de Arquivos.
-2. Procure pelo executavel que o app esta reclamando, por exemplo
-   `pg_basebackup.exe` ou `gbak.exe`.
-3. Copie o caminho da pasta que contem esse arquivo.
-4. Adicione essa pasta ao PATH.
-
-## Verificacao apos a mudanca
-
-Feche e reabra o terminal. Em seguida rode o comando correspondente:
+Substitua o exemplo pelo caminho encontrado na primeira etapa. O comando
+confere se a pasta existe e evita acrescentar a mesma entrada duas vezes.
 
 ```powershell
-sqlcmd -?
-dbisql -?
-dbbackup -?
-psql --version
-pg_basebackup --version
-pg_verifybackup --version
-gbak -?
-nbackup -?
-gstat -?
-isql -?
+$pasta = 'C:\Program Files\PostgreSQL\16\bin'
+if (-not (Test-Path -LiteralPath $pasta -PathType Container)) {
+    throw "Pasta inexistente: $pasta"
+}
+$atual = [Environment]::GetEnvironmentVariable('Path', 'Machine')
+if (($atual -split ';') -notcontains $pasta) {
+    [Environment]::SetEnvironmentVariable('Path', "$atual;$pasta", 'Machine')
+}
 ```
 
-Se o comando responder com ajuda ou versao, o PATH esta correto.
+Evite reconstruir o PATH do sistema com `setx` a partir de `$env:Path`.
+O ambiente do processo pode incluir entradas do usuário.
 
-## Problemas comuns
+## 3. Confirmar qual versão será usada
 
-### O terminal ainda nao reconhece a ferramenta
+Abra um novo PowerShell pelo menu Iniciar e substitua `pg_dump.exe` pela
+ferramenta que deseja conferir.
 
-- Reabra o terminal por completo.
-- Reabra o Backup Database.
-- Confirme que voce adicionou a pasta, nao o arquivo `.exe`.
-- Verifique se o executavel realmente existe naquele diretorio.
+```powershell
+Get-Command pg_dump.exe -All | Select-Object Name, Source
+pg_dump.exe --version
+```
 
-### Acesso negado ao editar o PATH
+Se houver várias versões, confira qual aparece primeiro e ajuste a ordem
+das pastas com cuidado. Outros programas podem depender da versão atual.
 
-- Rode PowerShell ou CMD como administrador.
-- Ou use a interface grafica com uma conta que tenha privilegios.
+Reabra o aplicativo e repita **Verificar Dependências**. Se a execução for
+por serviço, aguarde o término de backups ativos antes de reiniciá-lo.
+Confirme nos logs se o executor passou a encontrar a ferramenta. Se apenas o
+terminal funcionar, confira o PATH do sistema e as permissões da conta do serviço.
 
-### Mais de uma versao instalada
+## Variáveis do aplicativo
 
-- Prefira manter no PATH a versao que corresponde ao ambiente em uso.
-- Se necessario, teste o executavel pelo caminho completo antes de alterar o
-  PATH global.
-
-## Variaveis de ambiente do aplicativo
-
-O PATH resolve a descoberta das ferramentas CLI. Alem disso, o aplicativo le
-variaveis opcionais do proprio processo ou do arquivo `.env`.
-
-Exemplos:
-
-- `BACKUP_DATABASE_MAX_PARALLEL_UPLOADS`
-- `BACKUP_DATABASE_PG_LOG_USE_SLOT`
-- `BACKUP_DATABASE_PG_LOG_TIMEOUT_SECONDS`
-- `AUTO_UPDATE_FEED_URL`
-
-Para detalhes de comportamento PostgreSQL, consulte
-[`analise_implementacao_postgresql.md`](analise_implementacao_postgresql.md).
-
-## Referencias rapidas
-
-- [`requirements.md`](requirements.md)
-- [`install/installation_guide.md`](install/installation_guide.md)
-- [`analise_implementacao_sql_server.md`](analise_implementacao_sql_server.md)
-- [`analise_implementacao_postgresql.md`](analise_implementacao_postgresql.md)
-- [`analise_implementacao_sybase.md`](analise_implementacao_sybase.md)
+O PATH serve para localizar executáveis. As opções de execução, como
+`BACKUP_DATABASE_MAX_PARALLEL_UPLOADS`, são configuradas separadamente.
+Consulte os parâmetros de [log do PostgreSQL](analise_implementacao_postgresql.md)
+e de [atualização automática](install/auto_update_setup.md).

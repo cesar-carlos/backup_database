@@ -2,10 +2,10 @@ import 'package:backup_database/application/dtos/remote/queued_execution_view.da
 import 'package:backup_database/application/dtos/remote/remote_db_kind.dart';
 import 'package:backup_database/application/dtos/remote/remote_preflight_view.dart';
 import 'package:backup_database/application/dtos/remote/run_diagnostics_view.dart';
-import 'package:backup_database/infrastructure/protocol/database_config_messages.dart';
-import 'package:backup_database/infrastructure/protocol/diagnostics_messages.dart';
-import 'package:backup_database/infrastructure/protocol/execution_queue_messages.dart';
-import 'package:backup_database/infrastructure/protocol/preflight_messages.dart';
+import 'package:backup_database/domain/entities/remote/database_config.dart';
+import 'package:backup_database/domain/entities/remote/diagnostics.dart';
+import 'package:backup_database/domain/entities/remote/execution_queue.dart';
+import 'package:backup_database/domain/entities/remote/preflight.dart';
 
 RemoteDatabaseType remoteDbKindToProtocol(RemoteDbKind kind) {
   return RemoteDatabaseType.fromWire(kind.wireName) ??

@@ -11,6 +11,8 @@ import 'package:drift/remote.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:sqlite3/sqlite3.dart' as sqlite;
 
+import '../../../support/python_process.dart';
+
 void main() {
   late Directory directory;
   late File file;
@@ -192,10 +194,8 @@ foreach ($suffix in @('-wal', '-shm')) {
       );
       // Use an independent OS process, as in production, so a synchronous
       // busy handler cannot prevent the lock holder from committing.
-      final writer = await Process.start(
-        Platform.isWindows ? 'py' : 'python3',
+      final writer = await startPython(
         [
-          if (Platform.isWindows) '-3',
           '-c',
           '''
 import sqlite3, sys, time

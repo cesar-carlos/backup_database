@@ -3,27 +3,11 @@ import 'dart:io';
 
 import 'package:backup_database/core/constants/windows_service_constants.dart';
 import 'package:backup_database/core/utils/logger_service.dart';
+import 'package:backup_database/domain/entities/service_presence_result.dart';
 import 'package:ffi/ffi.dart';
 import 'package:win32/win32.dart';
 
-enum WindowsServicePresence { absent, installed, unknown }
-
-class ServicePresenceResult {
-  const ServicePresenceResult(this.presence, {this.errorCode});
-
-  /// Only OpenService's ERROR_SERVICE_DOES_NOT_EXIST proves absence.
-  /// In particular, access denied and marked-for-delete are not absence.
-  factory ServicePresenceResult.fromOpenServiceError(int errorCode) =>
-      ServicePresenceResult(
-        errorCode == 1060
-            ? WindowsServicePresence.absent
-            : WindowsServicePresence.unknown,
-        errorCode: errorCode,
-      );
-
-  final WindowsServicePresence presence;
-  final int? errorCode;
-}
+export 'package:backup_database/domain/entities/service_presence_result.dart';
 
 /// Boot only needs existence, not state, shell output or administrator rights.
 /// Prefer native SCM; a bounded, shell-free query confirms inconclusive results.

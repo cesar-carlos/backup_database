@@ -1,11 +1,14 @@
 import 'dart:convert';
 
+import 'package:backup_database/domain/entities/remote/queue_events.dart';
 import 'package:backup_database/infrastructure/protocol/error_codes.dart';
 import 'package:backup_database/infrastructure/protocol/execution_status_messages.dart';
 import 'package:backup_database/infrastructure/protocol/message.dart';
 import 'package:backup_database/infrastructure/protocol/message_types.dart';
 import 'package:backup_database/infrastructure/protocol/response_envelope.dart';
 import 'package:backup_database/infrastructure/protocol/status_codes.dart';
+
+export 'package:backup_database/domain/entities/remote/queue_events.dart';
 
 /// Eventos de fila publicados pelo servidor (PR-3a):
 /// `backupQueued`, `backupDequeued`, `backupStarted`.
@@ -119,38 +122,6 @@ Message _buildQueueEvent({
   );
 }
 
-/// Snapshot tipado de qualquer evento de fila — cliente usa para
-/// reordenar e deduplicar.
-class QueueEvent {
-  const QueueEvent({
-    required this.type,
-    required this.runId,
-    required this.scheduleId,
-    required this.eventId,
-    required this.sequence,
-    required this.serverTimeUtc,
-    this.queuePosition,
-    this.reason,
-    this.requestedBy,
-    this.message,
-  });
-
-  final MessageType type;
-  final String runId;
-  final String scheduleId;
-  final String eventId;
-  final int sequence;
-  final DateTime serverTimeUtc;
-  final int? queuePosition;
-  final String? reason;
-  final String? requestedBy;
-  final String? message;
-
-  bool get isQueued => type == MessageType.backupQueued;
-  bool get isDequeued => type == MessageType.backupDequeued;
-  bool get isStarted => type == MessageType.backupStarted;
-}
-
 QueueEvent? readQueueEvent(Message message) {
   final t = message.header.type;
   if (t != MessageType.backupQueued &&
@@ -243,27 +214,6 @@ Message createCancelQueuedBackupResponse({
     payload: payload,
     checksum: 0,
   );
-}
-
-class CancelQueuedBackupResult {
-  const CancelQueuedBackupResult({
-    required this.state,
-    required this.runId,
-    required this.serverTimeUtc,
-    this.scheduleId,
-    this.message,
-    this.errorCode,
-  });
-
-  final ExecutionState state;
-  final String runId;
-  final DateTime serverTimeUtc;
-  final String? scheduleId;
-  final String? message;
-  final ErrorCode? errorCode;
-
-  bool get isCancelled => state == ExecutionState.cancelled;
-  bool get isNotFound => state == ExecutionState.notFound;
 }
 
 CancelQueuedBackupResult readCancelQueuedBackupResponse(Message message) {

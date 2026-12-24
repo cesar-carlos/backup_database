@@ -1,3 +1,4 @@
+import 'package:backup_database/domain/repositories/i_file_transfer_history.dart';
 import 'package:backup_database/infrastructure/datasources/local/database.dart';
 import 'package:backup_database/infrastructure/datasources/local/tables/file_transfers_table.dart';
 import 'package:drift/drift.dart';
@@ -6,7 +7,8 @@ part 'file_transfer_dao.g.dart';
 
 @DriftAccessor(tables: [FileTransfersTable])
 class FileTransferDao extends DatabaseAccessor<AppDatabase>
-    with _$FileTransferDaoMixin {
+    with _$FileTransferDaoMixin
+    implements IFileTransferHistory {
   FileTransferDao(super.db);
 
   Future<List<FileTransfersTableData>> getAll() =>
@@ -64,4 +66,55 @@ class FileTransferDao extends DatabaseAccessor<AppDatabase>
 
   Stream<List<FileTransfersTableData>> watchAll() =>
       select(fileTransfersTable).watch();
+
+  @override
+  Future<List<FileTransferHistoryEntry>> recent({required int limit}) async {
+    final query = select(fileTransfersTable)
+      ..orderBy([
+        (t) => OrderingTerm.desc(t.completedAt),
+        (t) => OrderingTerm.desc(t.rowId),
+      ])
+      ..limit(limit);
+    return query
+        .map(
+          (row) => FileTransferHistoryEntry(
+            id: row.id,
+            fileName: row.fileName,
+            fileSize: row.fileSize,
+            status: row.status,
+            completedAt: row.completedAt,
+            sourcePath: row.sourcePath,
+            destinationPath: row.destinationPath,
+            errorMessage: row.errorMessage,
+          ),
+        )
+        .get();
+  }
+
+  @override
+  Future<void> record(
+    FileTransferHistoryEntry entry, {
+    required DateTime startedAt,
+    required int totalChunks,
+    required String? runId,
+  }) async {
+    await insertTransfer(
+      FileTransfersTableCompanion.insert(
+        id: entry.id,
+        scheduleId: '',
+        fileName: entry.fileName,
+        fileSize: entry.fileSize,
+        currentChunk: totalChunks,
+        totalChunks: totalChunks,
+        status: entry.status,
+        errorMessage: Value(entry.errorMessage),
+        startedAt: Value(startedAt),
+        completedAt: Value(entry.completedAt),
+        sourcePath: entry.sourcePath,
+        destinationPath: entry.destinationPath,
+        checksum: '',
+        runId: Value(runId),
+      ),
+    );
+  }
 }

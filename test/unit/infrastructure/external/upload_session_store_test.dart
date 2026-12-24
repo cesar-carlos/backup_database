@@ -13,6 +13,8 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:mocktail/mocktail.dart';
 import 'package:result_dart/result_dart.dart' as rd;
 
+import '../../../support/python_process.dart';
+
 class _Storage extends Mock implements ISecureCredentialService {}
 
 void main() {
@@ -295,8 +297,7 @@ void main() {
           ' msvcrt.locking(f.fileno(), msvcrt.LK_NBLCK, 1)\n'
           ' print("locked", flush=True)\n'
           ' sys.stdin.readline()\n';
-      final child = await Process.start('py', [
-        '-3',
+      final child = await startPython([
         '-u',
         '-c',
         script,

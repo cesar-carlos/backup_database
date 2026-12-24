@@ -9,7 +9,6 @@ import 'package:backup_database/application/providers/remote/remote_run_resume_s
 import 'package:backup_database/application/providers/remote/remote_schedule_execution_coordinator.dart';
 import 'package:backup_database/application/providers/remote/remote_schedules_run_session.dart';
 import 'package:backup_database/application/providers/remote_file_transfer_provider.dart';
-import 'package:backup_database/core/di/service_locator.dart';
 import 'package:backup_database/core/errors/failure.dart'
     show Failure, failureUserMessage;
 import 'package:backup_database/core/services/temp_directory_service.dart';
@@ -17,10 +16,10 @@ import 'package:backup_database/core/utils/error_mapper.dart'
     show mapExceptionToMessage;
 import 'package:backup_database/core/utils/logger_service.dart';
 import 'package:backup_database/domain/entities/connection_status.dart';
+import 'package:backup_database/domain/entities/remote/queue_events.dart';
 import 'package:backup_database/domain/entities/schedule.dart';
 import 'package:backup_database/domain/repositories/i_machine_settings_repository.dart';
-import 'package:backup_database/infrastructure/protocol/queue_events.dart';
-import 'package:backup_database/infrastructure/socket/client/connection_manager.dart';
+import 'package:backup_database/domain/services/remote_operations.dart';
 import 'package:flutter/foundation.dart';
 import 'package:uuid/uuid.dart';
 
@@ -49,18 +48,12 @@ class RemotePreflightRunResult {
 class RemoteSchedulesProvider extends ChangeNotifier {
   RemoteSchedulesProvider(
     this._connectionManager, {
+    required TempDirectoryService tempDirectoryService,
     this._transferProvider,
-    TempDirectoryService? tempDirectoryService,
     EnsureServerHealthyForBackup? ensureServerHealthy,
     IMachineSettingsRepository? machineSettings,
-  }) : _tempDirectoryService =
-           tempDirectoryService ?? getIt<TempDirectoryService>(),
-       _machineSettings =
-           machineSettings ??
-           (getIt.isRegistered<IMachineSettingsRepository>()
-               ? getIt<IMachineSettingsRepository>()
-               : null) {
-    final pendingRunStore = PendingRemoteRunStore(_machineSettings);
+  }) {
+    final pendingRunStore = PendingRemoteRunStore(machineSettings);
     _session = RemoteSchedulesRunSession(
       notifyListeners: notifyListeners,
       pendingRunStore: pendingRunStore,
@@ -72,7 +65,7 @@ class RemoteSchedulesProvider extends ChangeNotifier {
       connectionManager: _connectionManager,
       session: _session,
       pendingRunStore: pendingRunStore,
-      tempDirectoryService: _tempDirectoryService,
+      tempDirectoryService: tempDirectoryService,
       ensureServerHealthy: ensureHealthy,
       loadExecutionQueue: loadExecutionQueue,
       transferProvider: _transferProvider,
@@ -90,10 +83,8 @@ class RemoteSchedulesProvider extends ChangeNotifier {
     unawaited(_restorePendingRemoteRunFromDisk());
   }
 
-  final ConnectionManager _connectionManager;
-  final IMachineSettingsRepository? _machineSettings;
+  final IRemoteSchedules _connectionManager;
   final RemoteFileTransferProvider? _transferProvider;
-  final TempDirectoryService _tempDirectoryService;
 
   late final RemoteSchedulesRunSession _session;
   late final RemoteScheduleExecutionCoordinator _execution;
@@ -101,7 +92,7 @@ class RemoteSchedulesProvider extends ChangeNotifier {
   late final PendingRemoteRunStore _pendingRunStore;
 
   static Future<bool> _refreshServerHealthViaConnectionManager(
-    ConnectionManager manager,
+    IRemoteSchedules manager,
   ) async {
     final result = await manager.getServerHealth();
     return result.fold(

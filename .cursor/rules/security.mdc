@@ -1,0 +1,25 @@
+---
+description: "Proteger credenciais, chaves, artefatos, logs e dados em trânsito"
+globs: "lib/**/*.dart, test/**/*, scripts/**/*, tools/**/*, installer/**/*, .github/workflows/*.yml"
+alwaysApply: false
+---
+
+# Segurança de dados
+
+- Considere o `.env` empacotado e recursos do instalador legíveis por terceiros.
+  Use o serviço de credenciais e a configuração externa do modo correto.
+  Não grave tokens ou senhas em preferências, fixtures, histórico ou argumentos
+  de processo quando a ferramenta permitir um canal protegido.
+- Reduza os dados antes de registrar uma falha. Registre etapa, código e
+  identificador da tentativa. Evite payloads, strings de conexão, URLs com
+  credenciais e saídas brutas de processos. Confira os
+  [limites da filtragem](../../docs/security/logging-and-secrets.md).
+- Use as rotinas de criptografia e assinatura do projeto. Preserve os bytes
+  assinados, a validação da chave e a rejeição de assinaturas inválidas.
+  Teste revogação e rotação segundo o [roteiro de licenças](patterns_licensing.mdc).
+- Valide a autorização antes de ler, enviar ou excluir artefatos. Restrinja
+  caminhos à raiz permitida, inclusive após normalização e resolução de links.
+  Preserve a verificação de certificados e a autenticação dos canais.
+- Em testes, use marcadores fictícios e verifique que eles não aparecem em
+  exceções, logs persistidos nem exportações. Inclua falhas de acesso,
+  entradas inválidas e limpeza de temporários após cancelamento.

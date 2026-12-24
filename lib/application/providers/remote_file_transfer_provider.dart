@@ -9,18 +9,18 @@ import 'package:backup_database/core/services/temp_directory_service.dart';
 import 'package:backup_database/core/utils/logger_service.dart';
 import 'package:backup_database/domain/entities/remote_file_entry.dart';
 import 'package:backup_database/domain/repositories/i_backup_destination_repository.dart';
+import 'package:backup_database/domain/repositories/i_file_transfer_history.dart';
 import 'package:backup_database/domain/repositories/i_machine_settings_repository.dart';
 import 'package:backup_database/domain/services/i_send_file_to_destination_service.dart';
-import 'package:backup_database/infrastructure/datasources/daos/file_transfer_dao.dart';
-import 'package:backup_database/infrastructure/datasources/local/database.dart';
-import 'package:backup_database/infrastructure/socket/client/connection_manager.dart';
-import 'package:drift/drift.dart';
+import 'package:backup_database/domain/services/remote_operations.dart';
 import 'package:flutter/foundation.dart';
 import 'package:path/path.dart' as p;
 import 'package:uuid/uuid.dart';
 
 export 'package:backup_database/application/providers/transfer/remote_file_destination_uploader.dart'
     show TransferProgressCallback;
+export 'package:backup_database/domain/repositories/i_file_transfer_history.dart'
+    show FileTransferHistoryEntry;
 
 class RemoteFileTransferProvider extends ChangeNotifier {
   RemoteFileTransferProvider(
@@ -29,7 +29,7 @@ class RemoteFileTransferProvider extends ChangeNotifier {
     this._sendFileToDestinationService,
     this._tempDirectoryService,
     this._machineSettings, {
-    this._fileTransferDao,
+    this._history,
   }) {
     _uploader = RemoteFileDestinationUploader(
       destinationRepository: _destinationRepository,
@@ -66,12 +66,12 @@ class RemoteFileTransferProvider extends ChangeNotifier {
     );
   }
 
-  final ConnectionManager _connectionManager;
+  final IRemoteFiles _connectionManager;
   final IBackupDestinationRepository _destinationRepository;
   final ISendFileToDestinationService _sendFileToDestinationService;
   final TempDirectoryService _tempDirectoryService;
   final IMachineSettingsRepository _machineSettings;
-  final FileTransferDao? _fileTransferDao;
+  final IFileTransferHistory? _history;
   late final RemoteFileDestinationUploader _uploader;
   late final RemoteFileDownloadCoordinator _download;
 
@@ -234,28 +234,10 @@ class RemoteFileTransferProvider extends ChangeNotifier {
   }
 
   Future<void> loadTransferHistory() async {
-    if (_fileTransferDao == null) return;
-    final list = await _fileTransferDao.getAll();
-    list.sort(
-      (a, b) => (b.completedAt ?? DateTime(0)).compareTo(
-        a.completedAt ?? DateTime(0),
-      ),
-    );
-    _transferHistory = list.take(50).map(_toHistoryEntry).toList();
+    if (_history == null) return;
+    _transferHistory = await _history.recent(limit: 50);
     notifyListeners();
   }
-
-  static FileTransferHistoryEntry _toHistoryEntry(FileTransfersTableData d) =>
-      FileTransferHistoryEntry(
-        id: d.id,
-        fileName: d.fileName,
-        fileSize: d.fileSize,
-        status: d.status,
-        completedAt: d.completedAt,
-        sourcePath: d.sourcePath,
-        destinationPath: d.destinationPath,
-        errorMessage: d.errorMessage,
-      );
 
   Future<bool> requestFile() async {
     final selected = _selectedFile;
@@ -304,26 +286,23 @@ class RemoteFileTransferProvider extends ChangeNotifier {
       },
     );
 
-    if (_fileTransferDao != null) {
+    if (_history != null) {
       try {
         final stagingKey = _remoteStagingDirectoryKey(selected.path);
-        await _fileTransferDao.insertTransfer(
-          FileTransfersTableCompanion.insert(
+        await _history.record(
+          FileTransferHistoryEntry(
             id: const Uuid().v4(),
-            scheduleId: '',
             fileName: p.basename(selected.path),
             fileSize: selected.size,
-            currentChunk: totalChunks,
-            totalChunks: totalChunks,
             status: success ? 'completed' : 'failed',
-            errorMessage: success ? const Value.absent() : Value(_error),
-            startedAt: Value(startedAt),
-            completedAt: Value(DateTime.now()),
+            errorMessage: success ? null : _error,
+            completedAt: DateTime.now(),
             sourcePath: selected.path,
             destinationPath: outputFilePath,
-            checksum: '',
-            runId: Value(stagingKey),
           ),
+          startedAt: startedAt,
+          totalChunks: totalChunks,
+          runId: stagingKey,
         );
       } on Object catch (e, st) {
         LoggerService.debug(
@@ -362,26 +341,4 @@ class RemoteFileTransferProvider extends ChangeNotifier {
       onTransferProgress: onTransferProgress,
     );
   }
-}
-
-class FileTransferHistoryEntry {
-  const FileTransferHistoryEntry({
-    required this.id,
-    required this.fileName,
-    required this.fileSize,
-    required this.status,
-    required this.sourcePath,
-    required this.destinationPath,
-    this.completedAt,
-    this.errorMessage,
-  });
-
-  final String id;
-  final String fileName;
-  final int fileSize;
-  final String status;
-  final DateTime? completedAt;
-  final String sourcePath;
-  final String destinationPath;
-  final String? errorMessage;
 }

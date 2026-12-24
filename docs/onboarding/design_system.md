@@ -1,8 +1,9 @@
-# Design system (onboarding)
+# Design system
 
-Guia curto para quem cria ou altera UI no **backup_database**. Detalhes
-de arquitetura: `docs/adr/009-design-system-themeextension-composition.md`
-e secao **8** de `.cursor/rules/architectural_patterns.mdc`.
+Para um ajuste pontual, consulte [componentes e testes](../../.agents/componentes.md)
+ou [páginas e navegação](../../.agents/interface.md). Para criar um componente,
+siga a [seção 8](../../.cursor/rules/patterns_design.mdc). A decisão de composição
+está no [ADR-009](../adr/009-design-system-themeextension-composition.md).
 
 ## Temas na versao atual
 

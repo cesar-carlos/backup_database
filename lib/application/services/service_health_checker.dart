@@ -10,14 +10,14 @@ import 'package:backup_database/application/services/log_service.dart';
 import 'package:backup_database/core/utils/logger_service.dart';
 import 'package:backup_database/domain/entities/backup_log.dart';
 import 'package:backup_database/domain/repositories/repositories.dart';
-import 'package:backup_database/infrastructure/external/process/process_service.dart';
+import 'package:backup_database/domain/services/i_process_runner.dart';
 
 export 'health/health_models.dart';
 
 class ServiceHealthChecker {
   ServiceHealthChecker({
     required IBackupHistoryRepository backupHistoryRepository,
-    required ProcessService processService,
+    required IProcessRunner processService,
     required IPostgresConfigRepository postgresConfigRepository,
     this._logService,
     this._alertService,

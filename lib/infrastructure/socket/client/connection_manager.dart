@@ -8,6 +8,7 @@ import 'package:backup_database/domain/entities/remote_file_entry.dart';
 import 'package:backup_database/domain/entities/schedule.dart';
 import 'package:backup_database/domain/entities/server_connection.dart';
 import 'package:backup_database/domain/repositories/i_server_connection_repository.dart';
+import 'package:backup_database/domain/services/remote_operations.dart';
 import 'package:backup_database/infrastructure/protocol/capabilities_messages.dart';
 import 'package:backup_database/infrastructure/protocol/database_config_messages.dart';
 import 'package:backup_database/infrastructure/protocol/diagnostics_messages.dart';
@@ -36,7 +37,13 @@ import 'package:result_dart/result_dart.dart' as rd;
 
 export 'package:backup_database/infrastructure/socket/client/remote_backup_types.dart';
 
-class ConnectionManager {
+class ConnectionManager
+    implements
+        IRemoteMetrics,
+        IRemoteDatabases,
+        IRemoteFiles,
+        IRemoteSession,
+        IRemoteSchedules {
   ConnectionManager({
     this._serverConnectionRepository,
     FileTransferResumeMetadataStore? resumeMetadataStore,
@@ -110,37 +117,52 @@ class ConnectionManager {
   bool get hasActiveTransfers => _fileTransfer.hasActiveTransfers;
 
   TcpSocketClient? get activeClient => _client;
+  @override
   String? get activeHost => _activeHost;
+  @override
   int? get activePort => _activePort;
+  @override
   bool get isConnected => _client?.isConnected ?? false;
   Future<void> Function()? _reconnectAction;
 
   /// Captures the current session before an installer preparation disconnect.
   Future<void> Function()? captureReconnectAction() =>
       _client == null ? null : _reconnectAction;
+  @override
   ConnectionStatus get status =>
       _client?.status ?? ConnectionStatus.disconnected;
+  @override
   String? get lastErrorMessage => _client?.lastErrorMessage;
+  @override
   ErrorCode? get lastErrorCode => _client?.lastErrorCode;
   Stream<Message>? get messageStream => _client?.messageStream;
+  @override
   Stream<ConnectionStatus>? get statusStream => _client?.statusStream;
 
+  @override
   ServerCapabilities? get serverCapabilities => _cachedServerCapabilities;
 
   ServerCapabilities get _effectiveCapabilities =>
       _cachedServerCapabilities ?? ServerCapabilities.legacyDefault;
 
+  @override
   bool get isRunIdSupported => _effectiveCapabilities.supportsRunId;
+  @override
   bool get isExecutionQueueSupported =>
       _effectiveCapabilities.supportsExecutionQueue;
   bool get isResumeSupported => _effectiveCapabilities.supportsResume;
+  @override
   Stream<QueueEvent> get queueEvents => _queueEventController.stream;
+  @override
   bool get isArtifactRetentionSupported =>
       _effectiveCapabilities.supportsArtifactRetention;
+  @override
   bool get isChunkAckSupported => _effectiveCapabilities.supportsChunkAck;
+  @override
   bool get isFirebirdSupported => _effectiveCapabilities.supportsFirebird;
   bool get isAsyncStartSupported => _effectiveCapabilities.supportsAsyncStart;
 
+  @override
   Future<void> connect({
     required String host,
     required int port,
@@ -326,6 +348,7 @@ class ConnectionManager {
     _rpc.completeIfPending(requestId, message);
   }
 
+  @override
   Future<void> disconnect() async {
     _reconnectAction = null;
     final messageSub = _messageSubscription;
@@ -350,18 +373,22 @@ class ConnectionManager {
     }
   }
 
+  @override
   Future<rd.Result<List<Schedule>>> listSchedules() {
     return _scheduleRpc.listSchedules();
   }
 
+  @override
   Future<rd.Result<Schedule>> updateSchedule(Schedule schedule) {
     return _scheduleRpc.updateSchedule(schedule);
   }
 
+  @override
   Future<rd.Result<List<RemoteFileEntry>>> listAvailableFiles() {
     return _fileTransfer.listAvailableFiles();
   }
 
+  @override
   Future<rd.Result<void>> requestFile({
     required String filePath,
     required String outputPath,
@@ -382,6 +409,7 @@ class ConnectionManager {
     'Use executeRemoteBackup para aceite imediato + acompanhamento por runId. '
     'Sera removido em PR futuro apos 2 releases com este aviso.',
   )
+  @override
   Future<rd.Result<String>> executeSchedule(
     String scheduleId, {
     BackupProgressCallback? onProgress,
@@ -413,26 +441,32 @@ class ConnectionManager {
     return _sessionRpc.getServerCapabilities();
   }
 
+  @override
   Future<rd.Result<ServerHealth>> getServerHealth() {
     return _sessionRpc.getServerHealth();
   }
 
+  @override
   Future<rd.Result<ServerSession>> getServerSession() {
     return _sessionRpc.getServerSession();
   }
 
+  @override
   Future<rd.Result<PreflightResult>> validateServerBackupPrerequisites() {
     return _sessionRpc.validateServerBackupPrerequisites();
   }
 
+  @override
   Future<rd.Result<ExecutionStatusResult>> getExecutionStatus(String runId) {
     return _sessionRpc.getExecutionStatus(runId);
   }
 
+  @override
   Future<rd.Result<ExecutionQueueResult>> getExecutionQueue() {
     return _sessionRpc.getExecutionQueue();
   }
 
+  @override
   Future<rd.Result<TestDatabaseConnectionResult>> testRemoteDatabaseConnection({
     required RemoteDatabaseType databaseType,
     String? databaseConfigId,
@@ -459,6 +493,7 @@ class ConnectionManager {
     );
   }
 
+  @override
   Future<rd.Result<String>> executeRemoteBackup({
     required String scheduleId,
     String? idempotencyKey,
@@ -475,6 +510,7 @@ class ConnectionManager {
     );
   }
 
+  @override
   void attachRemoteBackupListener({
     required String runId,
     required BackupProgressCallback? onProgress,
@@ -482,10 +518,12 @@ class ConnectionManager {
     _backupStream.attachListener(runId: runId, onProgress: onProgress);
   }
 
+  @override
   Future<rd.Result<String>> waitForRemoteBackupCompletion(String runId) {
     return _backupStream.waitForCompletion(runId);
   }
 
+  @override
   Future<rd.Result<CancelBackupResult>> cancelRemoteBackup({
     String? runId,
     String? scheduleId,
@@ -498,6 +536,7 @@ class ConnectionManager {
     );
   }
 
+  @override
   Future<rd.Result<ScheduleMutationResult>> createRemoteSchedule({
     required Schedule schedule,
     String? idempotencyKey,
@@ -508,6 +547,7 @@ class ConnectionManager {
     );
   }
 
+  @override
   Future<rd.Result<ScheduleMutationResult>> deleteRemoteSchedule({
     required String scheduleId,
     String? idempotencyKey,
@@ -518,6 +558,7 @@ class ConnectionManager {
     );
   }
 
+  @override
   Future<rd.Result<ScheduleMutationResult>> pauseRemoteSchedule({
     required String scheduleId,
     String? idempotencyKey,
@@ -528,6 +569,7 @@ class ConnectionManager {
     );
   }
 
+  @override
   Future<rd.Result<ScheduleMutationResult>> resumeRemoteSchedule({
     required String scheduleId,
     String? idempotencyKey,
@@ -538,12 +580,14 @@ class ConnectionManager {
     );
   }
 
+  @override
   Future<rd.Result<DatabaseConfigListResult>> listRemoteDatabaseConfigs(
     RemoteDatabaseType databaseType,
   ) {
     return _databaseConfigRpc.listRemoteDatabaseConfigs(databaseType);
   }
 
+  @override
   Future<rd.Result<DatabaseConfigMutationResult>> createRemoteDatabaseConfig({
     required RemoteDatabaseType databaseType,
     required Map<String, dynamic> config,
@@ -556,6 +600,7 @@ class ConnectionManager {
     );
   }
 
+  @override
   Future<rd.Result<DatabaseConfigMutationResult>> updateRemoteDatabaseConfig({
     required RemoteDatabaseType databaseType,
     required Map<String, dynamic> config,
@@ -568,6 +613,7 @@ class ConnectionManager {
     );
   }
 
+  @override
   Future<rd.Result<DatabaseConfigMutationResult>> deleteRemoteDatabaseConfig({
     required RemoteDatabaseType databaseType,
     required String configId,
@@ -580,6 +626,7 @@ class ConnectionManager {
     );
   }
 
+  @override
   Future<rd.Result<CancelQueuedBackupResult>> cancelQueuedRemoteBackup({
     required String runId,
     String? idempotencyKey,
@@ -590,6 +637,7 @@ class ConnectionManager {
     );
   }
 
+  @override
   Future<rd.Result<RunLogsResult>> getRunLogs({
     required String runId,
     int? maxLines,
@@ -597,18 +645,21 @@ class ConnectionManager {
     return _diagnosticsRpc.getRunLogs(runId: runId, maxLines: maxLines);
   }
 
+  @override
   Future<rd.Result<RunErrorDetailsResult>> getRunErrorDetails({
     required String runId,
   }) {
     return _diagnosticsRpc.getRunErrorDetails(runId: runId);
   }
 
+  @override
   Future<rd.Result<ArtifactMetadataResult>> getArtifactMetadata({
     required String runId,
   }) {
     return _diagnosticsRpc.getArtifactMetadata(runId: runId);
   }
 
+  @override
   Future<rd.Result<CleanupStagingResult>> cleanupRemoteStaging({
     required String runId,
     String? idempotencyKey,
@@ -619,10 +670,12 @@ class ConnectionManager {
     );
   }
 
+  @override
   Future<rd.Result<Map<String, dynamic>>> getServerMetrics() {
     return _diagnosticsRpc.getServerMetrics();
   }
 
+  @override
   Future<rd.Result<void>> cancelSchedule(String scheduleId) {
     return _scheduleRpc.cancelSchedule(scheduleId);
   }
@@ -652,6 +705,7 @@ class ConnectionManager {
     );
   }
 
+  @override
   Future<void> connectToSavedConnection(
     String connectionId, {
     bool enableAutoReconnect = false,

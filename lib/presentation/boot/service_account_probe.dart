@@ -1,8 +1,7 @@
 import 'dart:io';
 
 import 'package:backup_database/core/utils/logger_service.dart';
-import 'package:backup_database/infrastructure/external/process/process_service.dart'
-    as ps;
+import 'package:backup_database/domain/services/i_process_runner.dart';
 
 /// Helper to query and validate the Windows Service account configured for
 /// the installed service. Centraliza tanto a sondagem do account via
@@ -24,20 +23,11 @@ class ServiceAccountProbe {
     required this._processService,
   });
 
-  /// Construtor legado para callers que ainda não foram migrados para
-  /// receber `ProcessService` via DI. Internamente, instancia um próprio.
-  factory ServiceAccountProbe.legacy({required String serviceName}) {
-    return ServiceAccountProbe(
-      serviceName: serviceName,
-      processService: ps.ProcessService(),
-    );
-  }
-
   static const String _supportedServiceAccount = 'LocalSystem';
   static const Duration _probeTimeout = Duration(seconds: 5);
 
   final String serviceName;
-  final ps.ProcessService _processService;
+  final IProcessRunner _processService;
 
   Future<String?> silentUpdateBlockReason(
     String? account, {

@@ -1,6 +1,7 @@
 import 'dart:convert';
 
 import 'package:backup_database/core/encryption/encryption_service.dart';
+import 'package:backup_database/domain/services/i_oauth_config_store.dart';
 import 'package:backup_database/domain/services/i_secure_credential_service.dart';
 import 'package:backup_database/infrastructure/external/oauth/oauth_session_lock.dart';
 import 'package:crypto/crypto.dart';
@@ -8,7 +9,7 @@ import 'package:flutter/foundation.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 /// Configuration shared by the UI and headless executor in the secure store.
-class OAuthConfigStore {
+class OAuthConfigStore implements IOAuthConfigStore {
   OAuthConfigStore(
     this.credentials, {
     required this.storageKey,
@@ -37,6 +38,7 @@ class OAuthConfigStore {
     return data;
   }
 
+  @override
   Future<Map<String, dynamic>?> readForUi() => _sessionLock.run(() async {
     // A tombstone prevents other sessions from resurrecting removed config.
     if ((await credentials.containsKey(key: storageKey)).getOrThrow()) {
@@ -68,6 +70,7 @@ class OAuthConfigStore {
     }
   }
 
+  @override
   Future<void> write(Map<String, dynamic> data) =>
       _sessionLock.run(() => _write(data));
 
@@ -79,6 +82,7 @@ class OAuthConfigStore {
     )).getOrThrow();
   }
 
+  @override
   Future<void> remove() => _sessionLock.run(() async {
     (await credentials.storeToken(
       key: storageKey,

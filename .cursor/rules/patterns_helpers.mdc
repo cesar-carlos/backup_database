@@ -1,0 +1,175 @@
+---
+description: "Reutilizar formatadores, permissões, artefatos de backup, cores e notificadores"
+alwaysApply: false
+---
+
+[Voltar ao índice de padrões](architectural_patterns.mdc)
+
+## 3. Formatação de bytes — `ByteFormat`
+
+Localização: `lib/core/utils/byte_format.dart`
+
+### ✅ Padrão correto
+
+```dart
+import 'package:backup_database/core/utils/byte_format.dart';
+
+LoggerService.info('Backup tamanho: ${ByteFormat.format(fileSize)}');
+
+final speed = ByteFormat.speedMbPerSec(sizeInBytes, durationSeconds);
+final speedFromDuration = ByteFormat.speedMbPerSecFromDuration(
+  sizeInBytes,
+  duration,
+);
+```
+
+### ❌ Anti-pattern
+
+```dart
+// ❌ NUNCA reimplemente _formatBytes / _formatFileSize localmente
+String _formatBytes(int bytes) {
+  if (bytes < 1024) return '$bytes B';
+  if (bytes < 1024 * 1024) return '${(bytes / 1024).toStringAsFixed(2)} KB';
+  // ...
+}
+```
+
+A versão `domain/entities/backup_metrics.dart::backupSizeFormatted` é
+deliberadamente diferente (sem caso GB) para preservar contrato visual de
+UI legada — não a tome como referência.
+
+---
+
+## 3b. Verificação de permissão de escrita — `DirectoryPermissionCheck`
+
+Localização: `lib/core/utils/directory_permission_check.dart`
+
+### ✅ Padrão correto
+
+```dart
+import 'package:backup_database/core/utils/directory_permission_check.dart';
+
+final ok = await DirectoryPermissionCheck.hasWritePermission(directory);
+if (!ok) {
+  // mostra erro ao usuário
+}
+
+// Variante para path string
+final ok = await DirectoryPermissionCheck.hasWritePermissionForPath(path);
+```
+
+### ❌ Anti-pattern
+
+```dart
+// ❌ NUNCA reimplemente o probe-file pattern manualmente
+Future<bool> _checkWritePermission(Directory directory) async {
+  try {
+    final testFile = File('${directory.path}/.test_${ts}');
+    await testFile.writeAsString('test');
+    if (await testFile.exists()) {
+      await testFile.delete();
+      return true;
+    }
+    return false;
+  } on Object {
+    return false;
+  }
+}
+
+// ❌ NUNCA use apenas timestamp no probe filename — race condition
+//    quando múltiplas chamadas concorrentes pegam o mesmo millisegundo
+final probe = '.test_${DateTime.now().millisecondsSinceEpoch}';
+```
+
+### Por quê probe file (não `stat`)?
+
+- `stat` no Windows não reflete permissões de write reais confiavelmente
+  (UAC, ACLs herdadas, redirects de pasta protegida).
+- O write de um probe é a única forma robusta de garantir que o caller
+  realmente conseguirá criar o backup ali.
+
+A implementação inclui sufixo aleatório no probe filename para evitar
+colisão entre chamadas concorrentes (o teste de paralelismo do helper
+captura essa regressão).
+
+---
+
+## 3c. Helpers de backup — `BackupArtifactUtils` e `BackupSizeCalculator`
+
+- **`BackupSizeCalculator`** (`lib/core/utils/backup_size_calculator.dart`):
+  medição de bytes de arquivo, árvore de diretório, soma shallow e lista
+  de paths — ver também seção **3** (`ByteFormat`) para exibição.
+- **`BackupArtifactUtils`** (`lib/core/utils/backup_artifact_utils.dart`):
+  `safeDeletePartial` (arquivo ou diretório, best-effort após falha) e
+  `waitForStableFile` (poll até tamanho estável). Use nos serviços de
+  backup em vez de duplicar loops/`delete` inline.
+
+### ❌ Anti-pattern
+
+```dart
+// ❌ NUNCA reimplemente delete parcial + wait de estabilização localmente
+Future<void> _safeDeletePartialBackup(String p) async { /* ... */ }
+Future<bool> _waitForStableBackupFile(File f) async { /* ... */ }
+```
+
+---
+
+## 3d. Design System — `AppPalette` e `AppSemanticColors`
+
+- **`AppPalette`** (`lib/core/theme/tokens/app_palette.dart`): tokens de cor
+  **imutáveis** (marca, SGBD incl. Firebird preparatório, destinos,
+  agendamentos, estados de backup/log). Não variam com light/dark.
+- **`AppSemanticColors`** (`lib/core/theme/extensions/app_semantic_colors.dart`):
+  `ThemeExtension` com variantes `light` / `dark`, registrada em
+  `AppTheme` (Fluent + Material). Preferir `context.appSemanticColors` para
+  sucesso, aviso, perigo, superfície, contorno, etc.
+- **`AppColors`**: wrapper legado que delega para `AppPalette`; documentado
+  como legado — migrar chamadas gradualmente para `AppPalette` /
+  `context.appSemanticColors`.
+
+### ❌ Anti-pattern
+
+```dart
+// ❌ NUNCA duplique paleta de marca/SGBD fora de AppPalette
+static const Color sqlServerRed = Color(0xFFCC2927);
+
+// ❌ NUNCA use AppColors.* em código novo (legado)
+color: AppColors.databaseSqlServer,
+
+// ✅ Prefira
+color: AppPalette.databaseSqlServer,
+// ou semântica:
+color: context.appSemanticColors.danger,
+```
+
+---
+
+## 4. Wrappers defensivos para notifiers/eventos externos
+
+Pattern usado em `BackupOrchestratorService` e `SchedulerService`. Quando
+um serviço orquestrador atualiza um notifier externo (UI progress,
+notification email, metrics collector) que pode falhar de forma
+"best-effort", encapsule a chamada em um helper local:
+
+```dart
+void _safeNotifierCall(void Function() action, String errorMessage) {
+  try {
+    action();
+  } on Object catch (e, s) {
+    LoggerService.warning(errorMessage, e, s);
+  }
+}
+
+Future<void> _safeNotifyComplete(BackupHistory history) async {
+  try {
+    await _notificationService.notifyBackupComplete(history);
+  } on Object catch (e, s) {
+    LoggerService.warning('Falha ao enviar notificação', e, s);
+  }
+}
+```
+
+**Por quê**: erro em notifier não deve abortar o backup propriamente
+dito. Antes da consolidação, esse padrão era duplicado inline em vários
+pontos do mesmo método; cada cópia divergia ligeiramente e algumas
+silenciavam o stack trace.

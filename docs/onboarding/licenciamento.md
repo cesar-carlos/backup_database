@@ -1,9 +1,8 @@
-# Onboarding — Licenciamento
+# Licenciamento
 
-Resumo curto do fluxo de licenciamento do `backup_database`. Para o
-"porque" detalhado, ver **ADR-016**
-(`docs/adr/016-licensing-audit-secret-handling-and-revocation.md`).
-Para padrões obrigatórios, ver **`.cursor/rules/architectural_patterns.mdc §10`**.
+Localize a regra e os testes pela [ficha de licenciamento](../../.agents/licenca.md).
+Para detalhes, use a subseção pertinente da [seção 10](../../.cursor/rules/patterns_licensing.mdc).
+A decisão de segurança está no [ADR-016](../adr/016-licensing-audit-secret-handling-and-revocation.md).
 
 ## Cadeia ponta a ponta
 
@@ -39,9 +38,10 @@ flowchart LR
 | Camada | Arquivos chave |
 |---|---|
 | Domain | `lib/domain/entities/license.dart` (`isExpired`, `isNotYetValid`, `isValid`); `lib/domain/services/i_license_validation_service.dart`; `lib/domain/services/i_license_policy_service.dart`; `lib/domain/services/i_revocation_checker.dart`; `lib/domain/repositories/i_license_repository.dart` |
-| Application | `license_decoder.dart` (porta `LicenseSignatureVerifier`, sem import de infra); `license_decoder_factory.dart` (`fromEnv`); `license_trial_policy.dart`; `license_generation_service.dart`; `license_validation_service.dart`; `cached_license_validation_service.dart` (TTL 5s); `license_policy_service.dart` (cache por `runId`); `revocation_check_helper.dart`; `admin_password_verifier.dart`; `license_provider.dart` (stored + effective) |
+| Application | `license_decoder.dart` (porta `LicenseSignatureVerifier`, sem import de infra); `license_trial_policy.dart`; `license_generation_service.dart`; `license_validation_service.dart`; `cached_license_validation_service.dart` (TTL 5s); `license_policy_service.dart` (cache por `runId`); `revocation_check_helper.dart`; `admin_password_verifier.dart`; `license_provider.dart` (stored + effective) |
 | Infrastructure | `lib/infrastructure/license/ed25519_license_verifier.dart`; `lib/infrastructure/license/signed_revocation_list_service.dart` (anti-rollback); `lib/infrastructure/license/revocation_list_issued_at_store.dart`; `lib/infrastructure/repositories/license_repository.dart` (upsert em transaction); `lib/infrastructure/external/system/device_key_service.dart` (memoizado); `lib/infrastructure/datasources/local/tables/licenses_table.dart` (com `not_before`) |
 | Presentation | `lib/presentation/widgets/settings/license_settings_tab.dart` (status + gerador admin gated) |
+| Composição | [LicenseDecoderFactory](../../lib/core/di/license_decoder_factory.dart) monta o decodificador com as chaves públicas e os verificadores Ed25519. |
 | Core (guard) | `lib/core/config/environment_loader.dart` — `forbiddenInBundledAssetKeys` |
 
 ## Avaliação automática (trial full/free)
@@ -253,7 +253,7 @@ Olhe os logs (`LoggerService.debug`/`warning`):
 - `Sem fonte de revogação configurada` — quando o `IRevocationChecker`
   é null/sem env (fail-open, log único).
 
-## Anti-patterns (linkados em §10 do `architectural_patterns.mdc`)
+## Erros a evitar
 
 - ❌ Comitar `BACKUP_DATABASE_LICENSE_PRIVATE_KEY` no `.env` do repo.
 - ❌ `revocationChecker?.isRevoked(deviceKey) ?? false` direto —

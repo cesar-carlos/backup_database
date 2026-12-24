@@ -117,7 +117,7 @@ Future<void> setupPresentationModule(GetIt getIt) async {
       getIt<ISendFileToDestinationService>(),
       getIt<TempDirectoryService>(),
       getIt<IMachineSettingsRepository>(),
-      fileTransferDao: getIt<AppDatabase>().fileTransferDao,
+      history: getIt<AppDatabase>().fileTransferDao,
     ),
   );
 
@@ -125,6 +125,7 @@ Future<void> setupPresentationModule(GetIt getIt) async {
     () => RemoteSchedulesProvider(
       getIt<ConnectionManager>(),
       transferProvider: getIt<RemoteFileTransferProvider>(),
+      tempDirectoryService: getIt<TempDirectoryService>(),
       // §audit-2026-05-28 wave 3 (P2): permite o provider persistir
       // `runId/scheduleId` da execução remota em andamento — assim
       // crash / auto-update entre o início do backup e o final ainda

@@ -1,0 +1,7 @@
+# Download e histórico de transferências
+
+- Siga [remote_file_download_coordinator](../lib/application/providers/transfer/remote_file_download_coordinator.dart) → [remote_file_transfer_client](../lib/infrastructure/socket/client/remote_file_transfer_client.dart). Para retomada, confira [file_transfer_resume_metadata_store](../lib/infrastructure/socket/client/file_transfer_resume_metadata_store.dart). Descarte parciais de outra execução. No servidor, veja [file_transfer_message_handler](../lib/infrastructure/socket/server/file_transfer_message_handler.dart).
+- O cliente solicita a limpeza do staging ao servidor. Preserve a verificação de integridade e a expiração do artefato.
+- Para histórico, `RemoteFileTransferProvider` recebe `history:` pelo contrato [i_file_transfer_history](../lib/domain/repositories/i_file_transfer_history.dart). Em [file_transfer_dao](../lib/infrastructure/datasources/daos/file_transfer_dao.dart), mantenha ordenação e limite na consulta `recent`.
+
+**Testes** · [remote_file_transfer_client](../test/unit/infrastructure/socket/remote_file_transfer_client_test.dart) · [file_transfer_resume_metadata_store](../test/unit/infrastructure/socket/file_transfer_resume_metadata_store_test.dart) · [transfer_history](../test/unit/infrastructure/datasources/daos/transfer_history_test.dart) · [remote_file_transfer_provider](../test/unit/application/providers/remote_file_transfer_provider_test.dart)

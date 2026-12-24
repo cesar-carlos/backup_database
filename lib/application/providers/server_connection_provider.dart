@@ -4,15 +4,15 @@ import 'package:backup_database/application/providers/async_state_mixin.dart';
 import 'package:backup_database/core/config/app_mode_policy.dart';
 import 'package:backup_database/core/errors/failure.dart';
 import 'package:backup_database/core/utils/logger_service.dart';
+import 'package:backup_database/domain/entities/connection_status.dart';
+import 'package:backup_database/domain/entities/remote/capabilities.dart';
+import 'package:backup_database/domain/entities/remote/error_codes.dart';
+import 'package:backup_database/domain/entities/remote/health.dart';
+import 'package:backup_database/domain/entities/remote/session.dart';
 import 'package:backup_database/domain/entities/server_connection.dart';
 import 'package:backup_database/domain/repositories/i_connection_log_repository.dart';
 import 'package:backup_database/domain/repositories/i_server_connection_repository.dart';
-import 'package:backup_database/infrastructure/protocol/capabilities_messages.dart';
-import 'package:backup_database/infrastructure/protocol/error_codes.dart';
-import 'package:backup_database/infrastructure/protocol/health_messages.dart';
-import 'package:backup_database/infrastructure/protocol/session_messages.dart';
-import 'package:backup_database/infrastructure/socket/client/connection_manager.dart';
-import 'package:backup_database/infrastructure/socket/client/socket_client_service.dart';
+import 'package:backup_database/domain/services/remote_operations.dart';
 import 'package:flutter/foundation.dart';
 import 'package:uuid/uuid.dart';
 
@@ -30,7 +30,7 @@ class ServerConnectionProvider extends ChangeNotifier with AsyncStateMixin {
   }
 
   final IServerConnectionRepository _repository;
-  final ConnectionManager _connectionManager;
+  final IRemoteSession _connectionManager;
   final IConnectionLogRepository _connectionLogRepository;
   final ExecutionResumeAfterReconnect? _onExecutionResumeAfterReconnect;
   StreamSubscription<ConnectionStatus>? _statusSubscription;
@@ -43,7 +43,7 @@ class ServerConnectionProvider extends ChangeNotifier with AsyncStateMixin {
   /// Cache local de saude/sessao do servidor conectado (M1.10 / M4.1).
   ///
   /// `null` enquanto nao ha conexao ou enquanto `refreshServerStatus`
-  /// ainda nao foi chamado. Capabilities ja vive no `ConnectionManager`
+  /// ainda nao foi chamado. Capabilities ja vive no `IRemoteSession`
   /// e e exposto via passa-through para evitar duplicacao.
   ///
   /// Invalidado em `disconnect` para impedir UI de exibir status stale
@@ -68,7 +68,7 @@ class ServerConnectionProvider extends ChangeNotifier with AsyncStateMixin {
       // Quando a conexao cai externamente (timeout, RST, erro), invalida
       // cache de health/session — UI nao deve continuar mostrando dados
       // de servidor que ja saiu. Capabilities tambem foi limpo no
-      // disconnect interno do ConnectionManager.
+      // disconnect interno do IRemoteSession.
       final isTerminal =
           status == ConnectionStatus.disconnected ||
           status == ConnectionStatus.error ||
@@ -98,7 +98,7 @@ class ServerConnectionProvider extends ChangeNotifier with AsyncStateMixin {
   int? get activePort => _connectionManager.activePort;
 
   /// Capabilities do servidor conectado (passa-through do
-  /// `ConnectionManager` que ja faz cache + invalidacao).
+  /// `IRemoteSession` que ja faz cache + invalidacao).
   /// `null` quando desconectado ou antes do auto-refresh do
   /// `connect()` completar.
   ServerCapabilities? get serverCapabilities =>
@@ -122,7 +122,7 @@ class ServerConnectionProvider extends ChangeNotifier with AsyncStateMixin {
   bool get isServerHealthy => _serverHealth?.isOk ?? false;
 
   /// Código semântico do último erro de conexão (passthrough do
-  /// `ConnectionManager`). `null` quando nunca houve erro ou após
+  /// `IRemoteSession`). `null` quando nunca houve erro ou após
   /// reset.
   ErrorCode? get connectionErrorCode => _connectionManager.lastErrorCode;
 
@@ -167,7 +167,7 @@ class ServerConnectionProvider extends ChangeNotifier with AsyncStateMixin {
     }
   }
 
-  // Atalhos para os getters de feature do ConnectionManager — UI nao
+  // Atalhos para os getters de feature do IRemoteSession — UI nao
   // precisa importar capabilities_messages.dart.
   bool get isRunIdSupported => _connectionManager.isRunIdSupported;
   bool get isExecutionQueueSupported =>
