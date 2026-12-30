@@ -139,11 +139,12 @@ void main() {
         '/Backups/db_full_2026-11-27T01-00-00.bak',
         '/Backups/2026-11-27',
       ]);
-      expect(listCalls, 4);
+      expect(listCalls, 5);
       expect(listPaths, [
         '/Backups',
         '/Backups/2026-11-28',
         '/Backups/2026-11-27',
+        '/Backups/2026-11-27', // Confirm that it is still empty.
       ]);
     },
   );
@@ -324,5 +325,60 @@ void main() {
 
     expect(result.getOrNull(), 1);
     expect(deleted, ['/Backups/legacy.bak']);
+  });
+
+  test('Dropbox keeps ancestors of a partially cleaned folder', () async {
+    final removed = <String>[];
+    const nested = '2026-11-01/2026-11-02';
+    final nestedDio = Dio()
+      ..interceptors.add(
+        InterceptorsWrapper(
+          onRequest: (request, handler) {
+            final path = (request.data as Map)['path'] as String;
+            if (request.path.endsWith('/delete_v2')) {
+              removed.add(path);
+              handler.resolve(
+                Response<dynamic>(
+                  requestOptions: request,
+                  data: <String, dynamic>{},
+                ),
+              );
+              return;
+            }
+            final entries = path == '/Backups'
+                ? [_folder('2026-11-01')]
+                : path == '/Backups/2026-11-01'
+                ? [
+                    {
+                      ..._folder('2026-11-02'),
+                      'path_display': '/Backups/$nested',
+                    },
+                  ]
+                : [
+                    _file('notes.txt', folder: nested),
+                    _file('sample_2026-11-02.bak', folder: nested),
+                  ];
+            handler.resolve(
+              Response<dynamic>(
+                requestOptions: request,
+                data: {'entries': entries, 'has_more': false},
+              ),
+            );
+          },
+        ),
+      );
+    addTearDown(() => nestedDio.close(force: true));
+    final result =
+        await DropboxRetention(
+          _Client(nestedDio),
+          clock: () => DateTime(2026, 12, 3),
+        ).cleanOldBackups(
+          config: const DropboxDestinationConfig(
+            folderPath: '',
+            retentionDays: 5,
+          ),
+        );
+    expect(result.getOrThrow(), 1);
+    expect(removed, ['/Backups/$nested/sample_2026-11-02.bak']);
   });
 }

@@ -90,6 +90,7 @@ class WinRarService {
       final arguments = <String>[
         'a',
         if (recursive) '-r',
+        if (recursive) '-t',
         '-ep1',
         '-ibck',
         '-y',

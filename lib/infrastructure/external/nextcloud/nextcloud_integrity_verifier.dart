@@ -29,11 +29,13 @@ class NextcloudIntegrityVerifier {
     required String localSha256,
     required bool enableStrongIntegrityValidation,
     required bool enableReadBackValidation,
+    CancelToken? cancelToken,
   }) async {
     final headSizeResult = await _validateRemoteContentLength(
       dio: dio,
       uploadUrl: uploadUrl,
       expectedSize: fileSize,
+      cancelToken: cancelToken,
     );
     if (headSizeResult.isError()) {
       return rd.Failure(headSizeResult.exceptionOrNull()!);
@@ -58,6 +60,7 @@ class NextcloudIntegrityVerifier {
       try {
         final response = await dio.getUri(
           uploadUrl,
+          cancelToken: cancelToken,
           options: Options(responseType: ResponseType.stream),
         );
         final body = response.data;
@@ -83,6 +86,7 @@ class NextcloudIntegrityVerifier {
           ),
         );
       } on Object catch (e) {
+        if (cancelToken?.isCancelled ?? false) rethrow;
         if (attempt < _integrityReadBackAttempts - 1) {
           await Future.delayed(_integrityReadBackDelay);
           continue;
@@ -111,9 +115,13 @@ class NextcloudIntegrityVerifier {
     required Dio dio,
     required Uri uploadUrl,
     required int expectedSize,
+    CancelToken? cancelToken,
   }) async {
     try {
-      final headResponse = await dio.headUri(uploadUrl);
+      final headResponse = await dio.headUri(
+        uploadUrl,
+        cancelToken: cancelToken,
+      );
       final contentLengthStr = headResponse.headers.value('content-length');
       if (contentLengthStr == null || contentLengthStr.isEmpty) {
         return const rd.Failure(

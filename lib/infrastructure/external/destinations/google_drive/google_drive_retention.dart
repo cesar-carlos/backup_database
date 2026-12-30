@@ -156,7 +156,7 @@ class GoogleDriveRetention {
     if (treatAsDateFolder) {
       final folderDate = RetentionCutoff.parseIsoDate(name);
       if (folderDate == null || !folderDate.isBefore(cutoffDate)) return 0;
-      return _deleteExpiredFolder(
+      final result = await _deleteExpiredFolder(
         folderId: itemId,
         folderName: name,
         folderDate: folderDate,
@@ -165,6 +165,7 @@ class GoogleDriveRetention {
         protectedChainNames: protectedChainNames,
         preloadedChildren: preloadedChildren,
       );
+      return result.deleted;
     }
 
     if (_isFolder(item)) return 0;
@@ -219,7 +220,7 @@ class GoogleDriveRetention {
     return 1;
   }
 
-  Future<int> _deleteExpiredFolder({
+  Future<({int deleted, bool removed})> _deleteExpiredFolder({
     required String folderId,
     required String folderName,
     required DateTime folderDate,
@@ -230,6 +231,19 @@ class GoogleDriveRetention {
   }) async {
     final children = preloadedChildren ?? await _listChildren(folderId);
 
+    final protectedHere = {...protectedChainNames};
+    if (preloadedChildren == null) {
+      final nested = <BackupRetentionArtifact>[];
+      for (final child in children) {
+        _collectChainArtifact(nested, child, folderDate: folderDate);
+      }
+      protectedHere.addAll(
+        BackupRetentionArtifacts.protectedNames(
+          artifacts: nested,
+          cutoff: cutoffDate,
+        ),
+      );
+    }
     var deletedCount = 0;
     var keepFolder = false;
     for (final child in children) {
@@ -245,10 +259,11 @@ class GoogleDriveRetention {
           folderDate: folderDate,
           cutoffDate: cutoffDate,
           protectedShortIds: protectedShortIds,
-          protectedChainNames: protectedChainNames,
+          protectedChainNames: protectedHere,
         );
-        if (nestedDeleted == 0) keepFolder = true;
-        deletedCount += nestedDeleted;
+        // A positive count may only represent a removed descendant.
+        if (!nestedDeleted.removed) keepFolder = true;
+        deletedCount += nestedDeleted.deleted;
         continue;
       }
       final removed = await _deleteExpiredFile(
@@ -256,7 +271,7 @@ class GoogleDriveRetention {
         parentName: folderName,
         cutoffDate: cutoffDate,
         protectedShortIds: protectedShortIds,
-        protectedChainNames: protectedChainNames,
+        protectedChainNames: protectedHere,
       );
       if (removed == 0) keepFolder = true;
       deletedCount += removed;
@@ -266,13 +281,17 @@ class GoogleDriveRetention {
       LoggerService.debug(
         'Pasta Google Drive mantida (conteúdo protegido): $folderName',
       );
-      return deletedCount;
+      return (deleted: deletedCount, removed: false);
     }
 
+    // Re-list even after a successful child removal: DELETE is recursive.
+    if ((await _listChildren(folderId)).isNotEmpty) {
+      return (deleted: deletedCount, removed: false);
+    }
     await _deleteById(folderId);
     deletedCount++;
     LoggerService.debug('Pasta deletada: $folderName');
-    return deletedCount;
+    return (deleted: deletedCount, removed: true);
   }
 
   void _collectChainArtifact(

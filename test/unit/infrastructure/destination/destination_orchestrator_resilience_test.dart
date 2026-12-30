@@ -129,6 +129,16 @@ void main() {
     expect(runs, ['original-run', 'original-run']);
   });
 
+  test('never confirms a loose SQL stripe as an entire delivery', () async {
+    for (final type in DestinationType.values) {
+      final result = await orchestrator.uploadToDestination(
+        sourceFilePath: 'sales_full_2026-11-30T08-00-00.part1of2.bak',
+        destination: ftpDestination.copyWith(type: type),
+      );
+      expect(result.exceptionOrNull(), isA<ValidationFailure>());
+    }
+  });
+
   group('DestinationOrchestrator resilience - cancellation', () {
     test(
       'returns uploadCancelled when isCancelled returns true immediately',

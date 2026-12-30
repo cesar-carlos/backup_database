@@ -49,29 +49,29 @@ class NextcloudRetention {
         'excluindo anteriores a ${RetentionCutoff.formatIsoDate(cutoffDate)}',
       );
 
-      final folders = await _withRetry<List<String>>(
+      final root = await _withRetry<List<NextcloudPropfindChild>>(
         attempts: 3,
         delay: const Duration(seconds: 2),
-        label: 'list_collections Nextcloud',
-        operation: () => _folderOps.listCollections(
+        label: 'list Nextcloud',
+        operation: () => _folderOps.listChildren(
           dio: dio,
           config: config,
           path: baseFolderPath,
         ),
       );
+      final folders = root.where((e) => e.isCollection).map((e) => e.name);
+      final files = root.where((e) => !e.isCollection).map((e) => e.name);
+      final folderChildren = <String, List<NextcloudPropfindChild>>{};
+      Future<void> delete(Uri url) async {
+        final result = await dio.deleteUri(url);
+        // Multi-Status and Accepted do not confirm the whole deletion.
+        if (result.statusCode != 204 && result.statusCode != 200) {
+          throw const NextcloudFailure(
+            message: 'Exclusão WebDAV não confirmada.',
+          );
+        }
+      }
 
-      final files = await _withRetry<List<String>>(
-        attempts: 3,
-        delay: const Duration(seconds: 2),
-        label: 'list_files Nextcloud',
-        operation: () => _folderOps.listFiles(
-          dio: dio,
-          config: config,
-          path: baseFolderPath,
-        ),
-      );
-
-      final folderChildNames = <String, List<String>>{};
       final chainArtifacts = <BackupRetentionArtifact>[];
       for (final fileName in files) {
         final fileDate = RetentionCutoff.resolveArtifactDate(name: fileName);
@@ -88,13 +88,15 @@ class NextcloudRetention {
           baseFolderPath,
           folderName,
         );
-        final names = await _folderOps.listDirectChildNames(
+        final children = await _folderOps.listChildren(
           dio: dio,
           config: config,
-          folderPath: folderPath,
+          path: folderPath,
         );
-        folderChildNames[folderName] = names;
-        for (final childName in names) {
+        folderChildren[folderName] = children;
+        for (final child in children) {
+          if (child.isCollection) continue;
+          final childName = child.name;
           chainArtifacts.add(
             BackupRetentionArtifact(name: childName, date: folderDate),
           );
@@ -143,7 +145,7 @@ class NextcloudRetention {
             username: config.username,
             path: filePath,
           );
-          await dio.deleteUri(deleteUrl);
+          await delete(deleteUrl);
           deletedCount++;
         } on Object catch (e, s) {
           cleanupError = e;
@@ -165,15 +167,13 @@ class NextcloudRetention {
             folderName,
           );
 
-          final childNames =
-              folderChildNames[folderName] ??
-              await _folderOps.listDirectChildNames(
-                dio: dio,
-                config: config,
-                folderPath: folderPath,
-              );
           var keepFolder = false;
-          for (final childName in childNames) {
+          for (final child in folderChildren[folderName]!) {
+            if (child.isCollection) {
+              keepFolder = true;
+              continue;
+            }
+            final childName = child.name;
             if (!BackupRetentionArtifacts.looksLikeBackupArtifact(
               childName,
               parentName: folderName,
@@ -205,10 +205,15 @@ class NextcloudRetention {
               username: config.username,
               path: childPath,
             );
-            await dio.deleteUri(deleteUrl);
+            await delete(deleteUrl);
             deletedCount++;
           }
-          if (keepFolder) {
+          if (keepFolder ||
+              (await _folderOps.listChildren(
+                dio: dio,
+                config: config,
+                path: folderPath,
+              )).isNotEmpty) {
             LoggerService.debug(
               'Pasta Nextcloud mantida (conteúdo protegido ou não-backup): '
               '$folderName',
@@ -222,7 +227,7 @@ class NextcloudRetention {
             path: folderPath,
           );
 
-          await dio.deleteUri(deleteUrl);
+          await delete(deleteUrl);
           deletedCount++;
         } on Object catch (e, s) {
           cleanupError = e;

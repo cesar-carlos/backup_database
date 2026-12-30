@@ -1,20 +1,48 @@
 import 'dart:io';
 
+import 'package:archive/archive.dart';
 import 'package:backup_database/core/errors/failure.dart';
+import 'package:backup_database/domain/entities/backup_destination.dart';
 import 'package:backup_database/domain/entities/backup_type.dart';
+import 'package:backup_database/domain/entities/compression_format.dart';
+import 'package:backup_database/domain/entities/schedule.dart';
 import 'package:backup_database/domain/entities/sql_server_backup_options.dart';
 import 'package:backup_database/domain/entities/sql_server_config.dart';
 import 'package:backup_database/domain/entities/verify_policy.dart';
 import 'package:backup_database/domain/services/backup_execution_context.dart';
+import 'package:backup_database/domain/services/compression_result.dart';
+import 'package:backup_database/domain/services/i_compression_service.dart';
 import 'package:backup_database/domain/value_objects/database_name.dart';
 import 'package:backup_database/domain/value_objects/port_number.dart';
+import 'package:backup_database/infrastructure/compression/backup_compression_orchestrator_impl.dart';
+import 'package:backup_database/infrastructure/external/compression/directory_zip_compressor.dart';
+import 'package:backup_database/infrastructure/external/destinations/local/local_backup_retention.dart';
+import 'package:backup_database/infrastructure/external/destinations/local_destination_service.dart';
 import 'package:backup_database/infrastructure/external/process/process_service.dart';
 import 'package:backup_database/infrastructure/external/process/sql_server_backup_service.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:mocktail/mocktail.dart';
+import 'package:path/path.dart' as p;
 import 'package:result_dart/result_dart.dart' as rd;
 
 class _MockProcessService extends Mock implements ProcessService {}
+
+class _MockCompression extends Mock implements ICompressionService {}
+
+class _ZipService implements ICompressionService {
+  @override
+  Future<rd.Result<CompressionResult>> compress({
+    required String path,
+    String? outputPath,
+    bool deleteOriginal = false,
+    CompressionFormat? format,
+  }) => DirectoryZipCompressor().compress(
+    directoryPath: path,
+    outputFilePath: outputPath ?? '$path.zip',
+    stopwatch: Stopwatch()..start(),
+    deleteOriginal: deleteOriginal,
+  );
+}
 
 void main() {
   late _MockProcessService processService;
@@ -62,6 +90,195 @@ void main() {
     if (await tempDir.exists()) {
       await tempDir.delete(recursive: true);
     }
+  });
+
+  test(
+    'SQL partial full should not supersede a complete backup',
+    () async {
+      final old = await File(
+        p.join(tempDir.path, 'db_full_2026-11-01T09-00-00.bak'),
+      ).writeAsString('prior');
+      await File(
+        p.join(tempDir.path, 'db_full_2026-12-01T09-00-00.part1of2.bak'),
+      ).writeAsString('partial');
+      final r = await LocalBackupRetention(clock: () => DateTime(2026, 12, 3))
+          .cleanOldBackups(
+            config: LocalDestinationConfig(
+              path: tempDir.path,
+              retentionDays: 5,
+            ),
+          );
+      expect(r.getOrThrow(), 0);
+      expect(old.existsSync(), isTrue);
+    },
+  );
+  for (final (mode, count) in [
+    ('syntax', 2),
+    ('verify', 3),
+    ('delivery', 2),
+    ('delivery', 4),
+  ]) {
+    test('SQL stripes $mode with $count parts', () async {
+      var statement = '';
+      var verification = '';
+      final generated = <File>[];
+      when(
+        () => processService.run(
+          executable: 'sqlcmd',
+          arguments: any(named: 'arguments'),
+          environment: any(named: 'environment'),
+          timeout: any(named: 'timeout'),
+          tag: any(named: 'tag'),
+        ),
+      ).thenAnswer((invocation) async {
+        final args = invocation.namedArguments[#arguments]! as List<String>;
+        final query = _argumentValue(args, '-Q') ?? '';
+        if (query.startsWith('RESTORE VERIFYONLY')) verification = query;
+        if (query.startsWith('BACKUP ')) {
+          statement = query;
+          final paths = RegExp("DISK = N'([^']+)'").allMatches(query);
+          for (final m in paths) {
+            final path = p.normalize(m[1]!);
+            expect(p.isWithin(tempDir.path, path), isTrue);
+            generated.add(
+              await File(path).writeAsString('stripe-${generated.length + 1}'),
+            );
+          }
+        }
+        return const rd.Success(
+          ProcessResult(
+            exitCode: 0,
+            stdout: 'ok',
+            stderr: '',
+            duration: Duration(milliseconds: 10),
+          ),
+        );
+      });
+      final result = await service.executeBackup(
+        config: windowsAuthConfig,
+        context: BackupExecutionContext(
+          outputDirectory: tempDir.path,
+          customFileName: 'db_full_2026-12-01T09-00-00.bak',
+          scheduleId: 'test',
+          verifyAfterBackup: mode == 'verify',
+          verifyPolicy: VerifyPolicy.strict,
+          sqlServerBackupOptions: SqlServerBackupOptions(
+            stripingCount: count,
+          ),
+        ),
+      );
+      final toCount = RegExp(r'\bTO DISK\b').allMatches(statement).length;
+      final disks = RegExp(r'\bDISK\s*=').allMatches(statement).length;
+      expect(result.isSuccess(), isTrue);
+      expect(disks, count);
+      if (mode == 'verify') {
+        final fromCount = RegExp(r'\bFROM DISK\b')
+            .allMatches(verification)
+            .length;
+        final devices = RegExp(r'\bDISK\s*=').allMatches(verification).length;
+        expect(devices, count);
+        expect(fromCount, 1);
+        return;
+      }
+      if (mode == 'syntax') {
+        expect(toCount, 1);
+        return;
+      }
+      final execution = result.getOrThrow();
+      expect(execution.fileSize, 8 * count);
+      final compression = BackupCompressionOrchestratorImpl(
+        compressionService: _ZipService(),
+      );
+      final compressed = await compression.compressBackup(
+        backupPath: execution.backupPath,
+        format: CompressionFormat.zip,
+        databaseType: DatabaseType.sqlServer,
+        backupType: BackupType.full,
+      );
+      final artifact = compressed.getOrThrow();
+      expect(artifact.originalSize, 8 * count);
+      final dest = await Directory(p.join(tempDir.path, 'output')).create();
+      final uploaded = await LocalDestinationService().upload(
+        sourceFilePath: artifact.compressedPath,
+        config: LocalDestinationConfig(
+          path: dest.path,
+          createSubfoldersByDate: false,
+        ),
+      );
+      final sent = dest.listSync().whereType<File>().toList();
+      expect(uploaded.isSuccess(), isTrue);
+      final archive = ZipDecoder().decodeBytes(
+        await sent.single.readAsBytes(),
+        verify: true,
+      );
+      expect(
+        archive.files.map((file) => String.fromCharCodes(file.content)),
+        unorderedEquals([for (var i = 1; i <= count; i++) 'stripe-$i']),
+      );
+      expect(
+        archive.files.map((f) => f.name),
+        unorderedEquals(generated.map((f) => p.basename(f.path))),
+      );
+    });
+  }
+  test(
+    'compression refuses missing SQL parts and preserves the original',
+    () async {
+      final group = await tempDir.createTemp('sales.bak.stripes-2-');
+      final first = await File(p.join(group.path, 'sales.part1of2.bak'))
+          .writeAsString('first');
+      final result =
+          await BackupCompressionOrchestratorImpl(
+            compressionService: _ZipService(),
+          ).compressBackup(
+            backupPath: group.path,
+            format: CompressionFormat.zip,
+            databaseType: DatabaseType.sqlServer,
+            backupType: BackupType.full,
+          );
+      expect(result.isError(), isTrue);
+      expect(await first.readAsString(), 'first');
+    },
+  );
+  test('a valid ZIP missing a stripe cannot replace the raw files', () async {
+    final group = await tempDir.createTemp('sales.bak.stripes-2-');
+    for (final part in [1, 2]) {
+      await File(p.join(group.path, 'sales.part${part}of2.bak'))
+          .writeAsBytes([part]);
+    }
+    final zipFile = File('${group.path}.zip');
+    final incomplete = Archive()
+      ..addFile(ArchiveFile('sales.part1of2.bak', 1, [1]));
+    await zipFile.writeAsBytes(ZipEncoder().encode(incomplete));
+    final mock = _MockCompression();
+    when(
+      () => mock.compress(
+        path: group.path,
+        format: CompressionFormat.zip,
+        deleteOriginal: false,
+      ),
+    ).thenAnswer(
+      (_) async => rd.Success(
+        CompressionResult(
+          compressedPath: zipFile.path,
+          compressedSize: await zipFile.length(),
+          originalSize: 2,
+          duration: Duration.zero,
+          compressionRatio: 0,
+        ),
+      ),
+    );
+    final result =
+        await BackupCompressionOrchestratorImpl(compressionService: mock)
+            .compressBackup(
+              backupPath: group.path,
+              format: CompressionFormat.zip,
+              databaseType: DatabaseType.sqlServer,
+              backupType: BackupType.full,
+            );
+    expect(result.isError(), isTrue);
+    expect(zipFile.existsSync(), isFalse);
+    expect(group.listSync(), hasLength(2));
   });
 
   group('SqlServerBackupService', () {

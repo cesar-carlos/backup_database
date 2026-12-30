@@ -1,5 +1,6 @@
 import 'dart:io';
 
+import 'package:backup_database/core/utils/firebird_nbackup_output_chain_check.dart';
 import 'package:backup_database/domain/entities/backup_destination.dart';
 import 'package:backup_database/infrastructure/external/destinations/local/local_backup_retention.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -17,6 +18,7 @@ void main() {
   });
 
   test('should keep cutoff-day backups and delete older artifacts', () async {
+    final unrelated = Directory(p.join(root.path, '2026-11-20'))..createSync();
     final keepFolder = Directory(p.join(root.path, '2026-11-28'))..createSync();
     final expiredFolder = Directory(p.join(root.path, '2026-11-27'))
       ..createSync();
@@ -49,6 +51,7 @@ void main() {
     expect(File(p.join(root.path, 'notes.txt')).existsSync(), isTrue);
     expect(expiredFolder.existsSync(), isFalse);
     expect(keepFolder.existsSync(), isTrue);
+    expect(unrelated.existsSync(), isTrue);
   });
 
   test('should delete expired Firebird .fbk and .nbk artifacts', () async {
@@ -306,4 +309,80 @@ void main() {
       isTrue,
     );
   });
+
+  for (final scenario in [
+    'firebird',
+    'postgres',
+    'token',
+    'cutoff',
+    'emptyFolder',
+  ]) {
+    test('retention keeps the recoverable set for $scenario', () async {
+      Future<File> file(String name) =>
+          File(p.join(root.path, name)).writeAsString('x');
+      Future<Directory> pg(String name) async {
+        final folder = await Directory(p.join(root.path, name)).create();
+        await File(p.join(folder.path, 'backup_manifest')).writeAsString('x');
+        return folder;
+      }
+
+      Future<String?> check() => missingFirebirdNbackupChainPattern(
+        outputDirectory: root.path,
+        databaseStem: 'db',
+        nbackupLevel: 1,
+      );
+      late FileSystemEntity base;
+      switch (scenario) {
+        case 'firebird':
+          base = await file('db_full_2026-11-01T09-00-00.nbk');
+          await file('db_nbackup_B1_2026-11-30T09-00-00.nbk');
+          await file('db_fullSingle_2026-12-01T09-00-00.fbk');
+          expect(await check(), isNull);
+        case 'postgres':
+          base = await pg('shop_full_2026-11-01T09-00-00');
+          await pg('shop_incremental_2026-11-30T09-00-00');
+          await file('shop_fullSingle_2026-12-01T09-00-00.backup');
+        case 'token':
+          base = await file('cliente_log_matriz_full_2026-11-01T09-00-00.bak');
+        case 'cutoff':
+          base = await file('db_full_2026-11-27T09-00-00.bak');
+          await file('db_differential_2026-11-30T09-00-00.bak');
+          await file('db_full_2026-12-01T09-00-00.bak');
+        case 'emptyFolder':
+          base = await Directory(p.join(root.path, 'pastas-do-usuario'))
+              .create();
+      }
+      final result =
+          await LocalBackupRetention(
+            clock: () => DateTime(2026, 12, 3),
+          ).cleanOldBackups(
+            config: LocalDestinationConfig(path: root.path, retentionDays: 5),
+          );
+      expect(result.getOrThrow(), 0);
+      if (scenario == 'firebird') expect(await check(), isNull);
+      expect(base.existsSync(), isTrue);
+    });
+  }
+
+  test(
+    'retention preserves empty directories of a PostgreSQL backup',
+    () async {
+      final folder = await Directory(
+        p.join(root.path, 'db_full_2026-11-01T09-00-00'),
+      ).create();
+      final empty = await Directory(p.join(folder.path, 'pg_twophase'))
+          .create();
+      final manifest = await File(p.join(folder.path, 'backup_manifest'))
+          .writeAsString('keep');
+      final result =
+          await LocalBackupRetention(
+            clock: () => DateTime(2026, 12, 3),
+          ).cleanOldBackups(
+            config: LocalDestinationConfig(path: root.path, retentionDays: 5),
+          );
+      expect(result.getOrThrow(), 0);
+      expect(manifest.existsSync(), isTrue);
+      expect(empty.existsSync(), isTrue);
+    },
+  );
 }

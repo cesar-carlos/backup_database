@@ -73,11 +73,25 @@ class RemoteFileDownloadCoordinator {
       root.path,
       _workKey(item.serverKey, item.scheduleId, item.runId, item.relativePath),
     );
-    return p.equals(item.path, p.join(folder, name)) &&
-        await FileSystemEntity.type(folder, followLinks: false) ==
-            FileSystemEntityType.directory &&
-        await FileSystemEntity.type(item.path, followLinks: false) ==
-            FileSystemEntityType.file;
+    if (!p.equals(item.path, p.join(folder, name))) return false;
+    final directoryType = await FileSystemEntity.type(
+      folder,
+      followLinks: false,
+    );
+    if (directoryType == FileSystemEntityType.notFound) return true;
+    if (directoryType != FileSystemEntityType.directory) return false;
+    final type = await FileSystemEntity.type(item.path, followLinks: false);
+    return type == FileSystemEntityType.file ||
+        type == FileSystemEntityType.notFound;
+  }
+
+  Future<bool> discard(PendingDelivery item) async {
+    if (_pending[item.runId] != item) return false;
+    // Removing a queue entry must never remove either copy of a backup.
+    await _history?.removePending(item);
+    _pending.remove(item.runId);
+    _ui.notify();
+    return true;
   }
 
   Future<void> restorePending(
@@ -124,10 +138,15 @@ class RemoteFileDownloadCoordinator {
       return false;
     }
     final source = File(item.path);
-    if (!await _validPath(
-          _downloadRoot ??= await _tempDirectoryService.getDownloadsDirectory(),
-          item,
-        ) ||
+    final root = _downloadRoot ??= await _tempDirectoryService
+        .getDownloadsDirectory();
+    if (await _validPath(root, item) &&
+        !await source.exists() &&
+        _connectionManager.isConnected &&
+        _serverKey == item.serverKey) {
+      if (!await _recover(item, root, progress)) return false;
+    }
+    if (!await _validPath(root, item) ||
         !await source.exists() ||
         await FileHashUtils.computeSha256(source) != item.checksum) {
       _ui.endTransfer(
@@ -137,6 +156,46 @@ class RemoteFileDownloadCoordinator {
       return false;
     }
     return _deliver(item, ids, progress);
+  }
+
+  Future<bool> _recover(
+    PendingDelivery item,
+    Directory root,
+    TransferProgressCallback? progress,
+  ) async {
+    final source = File(item.path);
+    await source.parent.create();
+    if (!await _validPath(root, item)) return false;
+    final recovery = File('${item.path}.${const Uuid().v4()}.tmp');
+    _ui.beginTransfer();
+    var restored = false;
+    try {
+      final result = await downloadFile(
+        filePath: item.relativePath,
+        outputPath: recovery.path,
+        runId: item.runId,
+        scheduleId: item.scheduleId,
+        onTransferProgress: progress,
+      );
+      if (result.isError() ||
+          !await recovery.exists() ||
+          await FileHashUtils.computeSha256(recovery) != item.checksum ||
+          !_connectionManager.isConnected ||
+          _serverKey != item.serverKey ||
+          !await _validPath(root, item) ||
+          await source.exists()) {
+        return false;
+      }
+      await recovery.rename(item.path);
+      restored = true;
+      return true;
+    } finally {
+      if (!restored) await _safeDeleteTempFile(recovery.path);
+      _ui.endTransfer(
+        error: restored ? null : 'Não foi possível recuperar o mesmo backup do servidor de origem. A entrega continua pendente.',
+      );
+      _ui.notify();
+    }
   }
 
   Future<rd.Result<void>> downloadFile({

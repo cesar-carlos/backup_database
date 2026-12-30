@@ -141,27 +141,7 @@ class GoogleDriveUploader {
       if (missingSource != null) return rd.Failure(missingSource);
       final sourceFile = File(sourceFilePath);
 
-      final mainFolderId = await _withClient(
-        (api, _) => _folderOps.getOrCreateFolder(
-          config.folderName,
-          config.folderId,
-          api: api,
-        ),
-        isCancelled,
-      );
-      UploadCancellation.throwIfCancelled(isCancelled);
-
       final dateFolder = RetentionCutoff.dateFolderName();
-      final dateFolderId = await _withClient(
-        (api, _) => _folderOps.getOrCreateFolder(
-          dateFolder,
-          mainFolderId,
-          api: api,
-        ),
-        isCancelled,
-      );
-      UploadCancellation.throwIfCancelled(isCancelled);
-
       final fileName = customFileName ?? p.basename(sourceFilePath);
       final fileSize = await sourceFile.length();
       final localMd5 = await FileHashUtils.computeMd5(sourceFile);
@@ -176,42 +156,8 @@ class GoogleDriveUploader {
         );
       }
 
-      final completed = useResumableUpload
-          ? null
-          : await _withClient(
-              (api, _) => findCompletedGoogleDriveUpload(
-                api,
-                parentId: dateFolderId,
-                fileName: fileName,
-                fileSize: fileSize,
-                md5: localMd5,
-              ),
-              isCancelled,
-            );
-      UploadCancellation.throwIfCancelled(isCancelled);
-      if (completed != null) {
-        stopwatch.stop();
-        return rd.Success(
-          GoogleDriveUploadResult(
-            fileId: completed.id!,
-            fileName: fileName,
-            fileSize: fileSize,
-            duration: stopwatch.elapsed,
-          ),
-        );
-      }
-
-      final fileId = useResumableUpload
-          ? ''
-          : await _withClient((api, _) async {
-              final ids = await api.files.generateIds(count: 1, space: 'drive');
-              if (ids.ids == null || ids.ids!.length != 1) {
-                throw const GoogleDriveFailure(
-                  message: 'Google Drive não retornou ID para o envio.',
-                );
-              }
-              return ids.ids!.single;
-            }, isCancelled);
+      String? preparedFolder;
+      String? preparedFileId;
       Exception? lastError;
       for (var attempt = 1; attempt <= maxRetries; attempt++) {
         try {
@@ -220,6 +166,70 @@ class GoogleDriveUploader {
           uploadedThisAttemptFileId = null;
           LoggerService.debug('Tentativa $attempt de $maxRetries');
 
+          if (preparedFolder == null) {
+            final mainFolderId = await _withClient(
+              (api, _) => _folderOps.getOrCreateFolder(
+                config.folderName,
+                config.folderId,
+                api: api,
+              ),
+              isCancelled,
+            );
+            UploadCancellation.throwIfCancelled(isCancelled);
+
+            preparedFolder = await _withClient(
+              (api, _) => _folderOps.getOrCreateFolder(
+                dateFolder,
+                mainFolderId,
+                api: api,
+              ),
+              isCancelled,
+            );
+            UploadCancellation.throwIfCancelled(isCancelled);
+          }
+          final dateFolderId = preparedFolder!;
+          if (preparedFileId == null) {
+            final completed = useResumableUpload
+                ? null
+                : await _withClient(
+                    (api, _) => findCompletedGoogleDriveUpload(
+                      api,
+                      parentId: dateFolderId,
+                      fileName: fileName,
+                      fileSize: fileSize,
+                      md5: localMd5,
+                    ),
+                    isCancelled,
+                  );
+            UploadCancellation.throwIfCancelled(isCancelled);
+            if (completed != null) {
+              stopwatch.stop();
+              return rd.Success(
+                GoogleDriveUploadResult(
+                  fileId: completed.id!,
+                  fileName: fileName,
+                  fileSize: fileSize,
+                  duration: stopwatch.elapsed,
+                ),
+              );
+            }
+
+            preparedFileId = useResumableUpload
+                ? ''
+                : await _withClient((api, _) async {
+                    final ids = await api.files.generateIds(
+                      count: 1,
+                      space: 'drive',
+                    );
+                    if (ids.ids == null || ids.ids!.length != 1) {
+                      throw const GoogleDriveFailure(
+                        message: 'Google Drive não retornou ID para o envio.',
+                      );
+                    }
+                    return ids.ids!.single;
+                  }, isCancelled);
+          }
+          final fileId = preparedFileId!;
           final result = await _withClient((driveApi, client) async {
             if (useResumableUpload) {
               final about = await driveApi.about.get(

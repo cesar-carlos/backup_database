@@ -80,24 +80,8 @@ class DropboxDestinationService implements IDropboxDestinationService {
           ? '/${config.folderName}'
           : '${config.folderPath}/${config.folderName}';
 
-      final mainFolderResult = await _folderOps.getOrCreateFolder(
-        mainFolderPath,
-      );
-      if (mainFolderResult.isError()) {
-        return rd.Failure(mainFolderResult.exceptionOrNull()!);
-      }
-      UploadCancellation.throwIfCancelled(isCancelled);
-
       final dateFolder = RetentionCutoff.dateFolderName();
       final dateFolderPath = '$mainFolderPath/$dateFolder';
-      final dateFolderResult = await _folderOps.getOrCreateFolder(
-        dateFolderPath,
-      );
-      if (dateFolderResult.isError()) {
-        return rd.Failure(dateFolderResult.exceptionOrNull()!);
-      }
-      UploadCancellation.throwIfCancelled(isCancelled);
-
       final fileName = customFileName ?? p.basename(sourceFilePath);
       final fileSize = await sourceFile.length();
       final localContentHash = await FileHashUtils.computeDropboxContentHash(
@@ -123,12 +107,29 @@ class DropboxDestinationService implements IDropboxDestinationService {
       final useResumableUpload =
           fileSize >= AppConstants.dropboxSimpleUploadLimit;
 
+      var foldersReady = false;
       Exception? lastError;
       for (var attempt = 1; attempt <= maxRetries; attempt++) {
         try {
           UploadCancellation.throwIfCancelled(isCancelled);
           onAttempt?.call();
           committedStagingThisAttempt = false;
+          if (!foldersReady) {
+            for (final path in [mainFolderPath, dateFolderPath]) {
+              final folder = await _folderOps.getOrCreateFolder(path);
+              UploadCancellation.throwIfCancelled(isCancelled);
+              if (folder.isError()) {
+                final error = folder.exceptionOrNull()!;
+                final cause = error is DropboxFailure
+                    ? error.originalError
+                    : error;
+                if (cause is DioException) throw cause;
+                if (cause is SocketException) throw cause;
+                return rd.Failure(error);
+              }
+            }
+            foldersReady = true;
+          }
           final result = await _authClient.executeWithTokenRefresh(() async {
             final dioResult = await _authClient.getAuthenticatedDio();
             if (dioResult.isError()) {

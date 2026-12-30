@@ -10,6 +10,7 @@ import 'package:backup_database/infrastructure/external/nextcloud/nextcloud_http
 import 'package:backup_database/infrastructure/external/nextcloud/nextcloud_integrity_verifier.dart';
 import 'package:backup_database/infrastructure/external/nextcloud/nextcloud_retention.dart';
 import 'package:backup_database/infrastructure/external/nextcloud/nextcloud_uploader.dart';
+import 'package:backup_database/infrastructure/external/nextcloud/nextcloud_webdav_utils.dart';
 import 'package:dio/dio.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:mocktail/mocktail.dart';
@@ -50,34 +51,34 @@ void main() {
       when(() => http.create(config: config, password: 'password'))
           .thenReturn(dio);
       final folders = _Folders();
-      when(
-        () => folders.listCollections(
-          dio: dio,
-          config: config,
-          path: any(named: 'path'),
-        ),
-      ).thenAnswer((_) async => ['2026-11-27', '2026-12-01']);
-      when(
-        () => folders.listFiles(
-          dio: dio,
-          config: config,
-          path: any(named: 'path'),
-        ),
-      ).thenAnswer((_) async => <String>[]);
+      NextcloudPropfindChild entry(String name, {bool folder = false}) =>
+          NextcloudPropfindChild(name: name, isCollection: folder);
       final stale = RemoteUploadStaging.nameFor(
         'db_full_2026-11-27T02-00-00.bak',
       );
       when(
-        () => folders.listDirectChildNames(
+        () => folders.listChildren(
           dio: dio,
           config: config,
-          folderPath: any(named: 'folderPath'),
+          path: any(named: 'path'),
         ),
-      ).thenAnswer(
-        (i) async => (i.namedArguments[#folderPath] as String).endsWith('12-01')
-            ? [RemoteUploadStaging.nameFor('db_full_2026-12-01T01-00-00.bak')]
-            : ['db_full_2026-11-27T01-00-00.bak', stale],
-      );
+      ).thenAnswer((i) async {
+        final path = i.namedArguments[#path] as String;
+        if (path.endsWith('12-01')) {
+          return [
+            entry(
+              RemoteUploadStaging.nameFor('db_full_2026-12-01T01-00-00.bak'),
+            ),
+          ];
+        }
+        if (path.endsWith('11-27')) {
+          return [entry('db_full_2026-11-27T01-00-00.bak'), entry(stale)];
+        }
+        return [
+          entry('2026-11-27', folder: true),
+          entry('2026-12-01', folder: true),
+        ];
+      });
       final result = await NextcloudRetention(
         http,
         folders,
@@ -119,6 +120,7 @@ void main() {
       final folders = _Folders();
       when(
         () => folders.ensureFolderExists(
+          cancelToken: any(named: 'cancelToken'),
           dio: dio,
           config: config,
           path: any(named: 'path'),
@@ -127,6 +129,7 @@ void main() {
       final integrity = _Integrity();
       when(
         () => integrity.validateUploadedFile(
+          cancelToken: any(named: 'cancelToken'),
           dio: dio,
           uploadUrl: any(named: 'uploadUrl'),
           fileSize: 3,
@@ -181,6 +184,7 @@ void main() {
       final folders = _Folders();
       when(
         () => folders.ensureFolderExists(
+          cancelToken: any(named: 'cancelToken'),
           dio: dio,
           config: config,
           path: any(named: 'path'),
@@ -282,6 +286,7 @@ void main() {
         final folders = _Folders();
         when(
           () => folders.ensureFolderExists(
+            cancelToken: any(named: 'cancelToken'),
             dio: dio,
             config: config,
             path: any(named: 'path'),
@@ -290,6 +295,7 @@ void main() {
         final integrity = _Integrity();
         when(
           () => integrity.validateUploadedFile(
+            cancelToken: any(named: 'cancelToken'),
             dio: dio,
             uploadUrl: any(named: 'uploadUrl'),
             fileSize: 3,
@@ -339,5 +345,186 @@ void main() {
         );
       },
     );
+  }
+
+  for (final scenario in [
+    'sameName',
+    'zipFolder',
+    'emptyResponse',
+    'multiStatus',
+    'lateArrival',
+    'lockedListing',
+  ]) {
+    test('Nextcloud retention protects files on $scenario', () async {
+      EncryptionService.initializeWithDeviceKey('test-nextcloud');
+      addTearDown(EncryptionService.resetToLegacy);
+      final config = NextcloudDestinationConfig(
+        serverUrl: 'https://example.test',
+        username: 'user',
+        appPassword: EncryptionService.encrypt('password'),
+        retentionDays: 5,
+      );
+      final removed = <String>[];
+      var listings = 0;
+      final dio = Dio();
+      addTearDown(() => dio.close(force: true));
+      String folder(String path) =>
+          '<d:response><d:href>$path/</d:href><d:propstat><d:prop><d:resourcetype><d:collection/></d:resourcetype></d:prop><d:status>HTTP/1.1 200 OK</d:status></d:propstat></d:response>';
+      String wrap(String inner) =>
+          '<d:multistatus xmlns:d="DAV:">$inner</d:multistatus>';
+      dio.interceptors.add(
+        InterceptorsWrapper(
+          onRequest: (options, handler) {
+            final path = options.uri.path;
+            if (options.method == 'DELETE') {
+              removed.add(path);
+              final failed = scenario == 'multiStatus';
+              handler.resolve(
+                Response<dynamic>(
+                  requestOptions: options,
+                  statusCode: failed ? 207 : 204,
+                  data: failed
+                      ? wrap(
+                          '<d:response><d:href>$path/private.txt</d:href><d:status>HTTP/1.1 423 Locked</d:status></d:response>',
+                        )
+                      : null,
+                ),
+              );
+              return;
+            }
+            final inner = path.endsWith('/2026-11-01');
+            var listing = folder(path);
+            if (inner) {
+              listings++;
+              if (scenario == 'lateArrival' && listings > 1) {
+                listing += folder('$path/keep');
+              }
+              if (scenario == 'lockedListing') {
+                listing += folder('$path/private')
+                    .replaceFirst('200 OK', '423 Locked');
+              }
+            }
+            if (!inner || scenario == 'sameName') {
+              listing += folder('$path/2026-11-01');
+            }
+            if (inner && scenario == 'zipFolder') {
+              listing += folder('$path/docs.zip');
+            }
+            handler.resolve(
+              Response<dynamic>(
+                requestOptions: options,
+                statusCode: 207,
+                data: inner && scenario == 'emptyResponse' ? '' : wrap(listing),
+              ),
+            );
+          },
+        ),
+      );
+      final http = _Http();
+      when(() => http.create(config: config, password: 'password'))
+          .thenReturn(dio);
+      final result = await NextcloudRetention(
+        http,
+        const NextcloudFolderOps(),
+        clock: () => DateTime(2026, 12, 3),
+      ).cleanOldBackups(config: config);
+      expect(
+        result.isError(),
+        ['multiStatus', 'emptyResponse', 'lockedListing'].contains(scenario),
+      );
+      if (scenario == 'multiStatus') {
+        expect(removed.single, endsWith('/2026-11-01'));
+      } else {
+        expect(removed, isEmpty);
+      }
+    });
+  }
+
+  for (final scenario in ['conflict', 'cancelGET']) {
+    test('Nextcloud stops a pending upload on $scenario', () async {
+      EncryptionService.initializeWithDeviceKey('test-nextcloud');
+      addTearDown(EncryptionService.resetToLegacy);
+      final config = NextcloudDestinationConfig(
+        serverUrl: 'https://example.test',
+        username: 'user',
+        appPassword: EncryptionService.encrypt('password'),
+        remotePath: '/parent/folder',
+        enableStrongIntegrityValidation: true,
+        enableReadBackValidation: true,
+      );
+      final temp = await Directory.systemTemp.createTemp('dav-');
+      addTearDown(() => temp.delete(recursive: true));
+      final source = await File('${temp.path}/file.bak')
+          .writeAsBytes([1, 2, 3]);
+      final dio = Dio();
+      addTearDown(() => dio.close(force: true));
+      final methods = <String>[];
+      var cancelled = false;
+      CancelToken? readToken;
+      dio.interceptors.add(
+        InterceptorsWrapper(
+          onRequest: (opt, handler) async {
+            methods.add(opt.method);
+            if (scenario == 'conflict') {
+              handler.reject(
+                DioException(
+                  requestOptions: opt,
+                  type: DioExceptionType.badResponse,
+                  response: Response<dynamic>(
+                    requestOptions: opt,
+                    statusCode: 409,
+                  ),
+                ),
+              );
+              return;
+            }
+            if (opt.method == 'GET') {
+              readToken = opt.cancelToken;
+              cancelled = true;
+              await Future<void>.delayed(const Duration(milliseconds: 350));
+
+              handler.resolve(
+                Response<dynamic>(
+                  requestOptions: opt,
+                  statusCode: 200,
+                  data: ResponseBody.fromBytes([1, 2, 3], 200),
+                ),
+              );
+              return;
+            }
+            handler.resolve(
+              Response<dynamic>(
+                requestOptions: opt,
+                statusCode: opt.method == 'HEAD' ? 200 : 201,
+                headers: Headers.fromMap({
+                  'content-length': ['3'],
+                }),
+              ),
+            );
+          },
+        ),
+      );
+      final http = _Http();
+      when(() => http.create(config: config, password: 'password'))
+          .thenReturn(dio);
+      final result =
+          await NextcloudUploader(
+            http,
+            const NextcloudFolderOps(),
+            const NextcloudIntegrityVerifier(),
+          ).upload(
+            sourceFilePath: source.path,
+            config: config,
+            maxRetries: 1,
+            isCancelled: () => cancelled,
+          );
+      expect(result.isError(), isTrue);
+      if (scenario == 'conflict') {
+        expect(methods, isNot(contains('PUT')));
+      } else {
+        expect(readToken?.isCancelled, isTrue);
+        expect(methods, isNot(contains('MOVE')));
+      }
+    });
   }
 }

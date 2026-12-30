@@ -90,6 +90,64 @@ void main() {
     );
   });
 
+  test('recovers only matching content from the original server and can discard the pending entry', () async {
+    final root = await Directory.systemTemp.createTemp('pending-recovery-');
+    addTearDown(() => root.delete(recursive: true));
+    final db = AppDatabase.forTesting(NativeDatabase.memory());
+    addTearDown(db.close);
+    when(() => connectionManager.activeHost).thenReturn('origin.example.test');
+    when(machineSettings.getScheduleTransferDestinationsJson)
+        .thenAnswer((_) async => '{}');
+    provider = RemoteFileTransferProvider(
+      connectionManager,
+      destinationRepository,
+      sendFileService,
+      _DeliveryTemp(root),
+      machineSettings,
+      history: db.fileTransferDao,
+    );
+    addTearDown(provider.dispose);
+    var calls = 0;
+    when(
+      () => connectionManager.requestFile(
+        filePath: 'remote/run/file.bak',
+        outputPath: any(named: 'outputPath'),
+        scheduleId: scheduleId,
+        runId: 'run',
+        onProgress: any(named: 'onProgress'),
+      ),
+    ).thenAnswer((invocation) async {
+      calls++;
+      await File(invocation.namedArguments[#outputPath] as String)
+          .writeAsString(calls == 2 ? 'altered' : 'original');
+      return const rd.Success(());
+    });
+    Future<bool> request() => provider.transferCompletedBackupToClient(
+      scheduleId,
+      'remote/run/file.bak',
+      runId: 'run',
+    );
+    expect(await request(), isFalse);
+    final pending = provider.pendingDeliveries.single;
+    final file = File(pending.path);
+    await file.delete();
+    when(() => connectionManager.activeHost).thenReturn('other.example.test');
+    expect(await provider.retryDelivery(pending), isFalse);
+    expect(calls, 1);
+    when(() => connectionManager.activeHost).thenReturn('origin.example.test');
+    expect(await request(), isFalse);
+    expect(calls, 2);
+    expect(file.existsSync(), isFalse);
+    expect(await request(), isFalse); // The destination list is still empty.
+    expect(calls, 3);
+    expect(await file.readAsString(), 'original');
+    expect(await provider.discardDelivery(pending), isTrue);
+    expect(provider.pendingDeliveries, isEmpty);
+    expect(await db.fileTransferDao.pendingDeliveries(), isEmpty);
+    expect(file.existsSync(), isTrue);
+    verifyNever(() => connectionManager.cleanupRemoteStaging(runId: 'run'));
+  });
+
   group('RemoteFileTransferProvider.transferCompletedBackupToClient', () {
     test(
       'should upload downloaded file to linked local destinations',

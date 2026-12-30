@@ -23,12 +23,12 @@ Future<List<drive.File>> listAllGoogleDriveFiles(
       includeItemsFromAllDrives: true,
       $fields: 'nextPageToken,incompleteSearch,files($fields)',
     );
-    if (page.incompleteSearch ?? false) {
+    if ((page.incompleteSearch ?? false) || page.files == null) {
       throw const GoogleDriveFailure(
         message: 'Google Drive retornou uma busca incompleta. Operação interrompida.',
       );
     }
-    files.addAll(page.files ?? const <drive.File>[]);
+    files.addAll(page.files!);
     pageToken = page.nextPageToken;
     if (pageToken != null && !seenTokens.add(pageToken)) {
       throw const GoogleDriveFailure(

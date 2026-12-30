@@ -114,32 +114,29 @@ class SqlServerBackupService implements ISqlServerBackupService {
           customFileName ??
           '${config.databaseValue}_${typeSlug}_$timestamp$extension';
 
-      // Striping real: quando `stripingCount > 1`, geramos N arquivos
-      // `<base>.partXofN.bak` que o SQL Server escreve em paralelo (cada
-      // `TO DISK` adicional vira uma stripe). Anteriormente o valor era
-      // só cosmético (gravado em `BackupFlags`), mas o T-SQL gerado tinha
-      // apenas um `TO DISK` — agora o striping de fato acontece.
       final requestedStripes = (sqlServerBackupOptions?.stripingCount ?? 1)
           .clamp(1, 4);
       final stripeCount = backupType == BackupType.log ? 1 : requestedStripes;
+      // One isolated directory becomes one verified archive before delivery.
+      // Never expose the first device as a complete backup.
+      final String backupPath;
       final List<String> backupPaths;
       if (stripeCount == 1) {
-        backupPaths = [p.join(outputDirectory, baseName)];
+        backupPath = p.join(outputDirectory, baseName);
+        backupPaths = [backupPath];
       } else {
-        final dot = baseName.lastIndexOf('.');
-        final stem = dot > 0 ? baseName.substring(0, dot) : baseName;
-        final ext = dot > 0 ? baseName.substring(dot) : '';
+        final name = p.basename(baseName);
+        final stem = p.basenameWithoutExtension(name);
+        final ext = p.extension(name);
+        final group = await Directory(outputDirectory).createTemp(
+          '$name.stripes-$stripeCount-',
+        );
+        backupPath = group.path;
         backupPaths = List.generate(
           stripeCount,
-          (i) =>
-              p.join(outputDirectory, '$stem.part${i + 1}of$stripeCount$ext'),
+          (i) => p.join(group.path, '$stem.part${i + 1}of$stripeCount$ext'),
         );
       }
-      // Caminho "principal" usado para nomes de arquivo de erro / log;
-      // historicamente o serviço retornava um único path. Mantemos o
-      // primeiro stripe como representativo e expomos o tamanho total
-      // somando todos os arquivos.
-      final backupPath = backupPaths.first;
 
       final escapedDbName = _cliRunner.escapeSqlIdentifier(
         config.databaseValue,
@@ -151,12 +148,11 @@ class SqlServerBackupService implements ISqlServerBackupService {
         config.databaseValue,
       );
 
-      // Constrói a lista de cláusulas `TO DISK = N'...'` separadas por
-      // vírgula (T-SQL aceita até 64 stripes; o options já limita a 4).
-      final toDiskClause = backupPaths
+      // One TO clause followed by a comma-separated list of devices.
+      final devices = backupPaths
           .map(
             (path) =>
-                "TO DISK = N'${_cliRunner.escapeSqlString(path.replaceAll(r'\', '/'))}'",
+                "DISK = N'${_cliRunner.escapeSqlString(path.replaceAll(r'\', '/'))}'",
           )
           .join(', ');
 
@@ -173,7 +169,7 @@ class SqlServerBackupService implements ISqlServerBackupService {
         case BackupType.fullSingle:
           query =
               'BACKUP DATABASE [$escapedDbName] '
-              '$toDiskClause '
+              'TO $devices '
               'WITH $checksumClause$stopOnErrorClause$optionsClause'
               'NOFORMAT, INIT, '
               "NAME = N'$escapedDbForLiteral-Full Database Backup', "
@@ -181,7 +177,7 @@ class SqlServerBackupService implements ISqlServerBackupService {
         case BackupType.differential:
           query =
               'BACKUP DATABASE [$escapedDbName] '
-              '$toDiskClause '
+              'TO $devices '
               'WITH DIFFERENTIAL, $checksumClause$stopOnErrorClause$optionsClause'
               'NOFORMAT, INIT, '
               "NAME = N'$escapedDbForLiteral-Differential Database Backup', "
@@ -190,7 +186,7 @@ class SqlServerBackupService implements ISqlServerBackupService {
           final copyOnlyClause = truncateLog ? '' : 'COPY_ONLY, ';
           query =
               'BACKUP LOG [$escapedDbName] '
-              '$toDiskClause '
+              'TO $devices '
               'WITH $copyOnlyClause$checksumClause$stopOnErrorClause$optionsClause'
               'NOFORMAT, INIT, '
               "NAME = N'$escapedDbForLiteral-Transaction Log Backup', "
@@ -273,7 +269,7 @@ class SqlServerBackupService implements ISqlServerBackupService {
         for (final path in backupPaths) {
           final file = File(path);
           final ready = await BackupArtifactUtils.waitForStableFile(file);
-          if (!ready) {
+          if (!ready || await file.length() == 0) {
             // Antes não havia cleanup aqui: stripes parcialmente
             // escritos ficavam no disco indefinidamente após falha.
             for (final partial in backupPaths) {
@@ -281,7 +277,7 @@ class SqlServerBackupService implements ISqlServerBackupService {
             }
             return rd.Failure(
               BackupFailure(
-                message: 'Arquivo de backup não foi criado em: $path',
+                message: 'Arquivo de backup ausente ou vazio em: $path',
               ),
             );
           }
@@ -399,7 +395,7 @@ class SqlServerBackupService implements ISqlServerBackupService {
           flags: BackupFlags(
             compression: sqlServerBackupOptions?.compression ?? false,
             verifyPolicy: verifyAfterBackup ? verifyPolicy.name : 'none',
-            stripingCount: sqlServerBackupOptions?.stripingCount ?? 1,
+            stripingCount: stripeCount,
             withChecksum: enableChecksum,
             // STOP_ON_ERROR só vai no T-SQL quando enableChecksum é true
             // (ver bloco de query acima). Antes este flag era reportado

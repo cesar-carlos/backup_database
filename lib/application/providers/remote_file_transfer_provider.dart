@@ -367,6 +367,9 @@ class RemoteFileTransferProvider extends ChangeNotifier {
   String? _retryProgress;
   String? get retryProgress => _retryProgress;
 
+  Future<bool> discardDelivery(PendingDelivery item) =>
+      _guardDelivery(() => _download.discard(item));
+
   Future<bool> retryDelivery(PendingDelivery item) => _guardDelivery(() async {
     final ids = await getLinkedDestinationIds(item.scheduleId);
     return _download.retry(item, ids, (step, message, progress) {

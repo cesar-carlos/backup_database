@@ -81,6 +81,74 @@ void main() {
     });
   });
 
+  test('keeps the full and intervening logs across compression changes', () {
+    const prior = 'db_full_2026-11-20T09-00-00.bak.zip';
+    const early = 'db_log_2026-11-22T09-00-00.trn';
+    const recent = 'db_log_2026-11-30T09-00-00.trn.zip';
+    const next = 'db_full_2026-12-01T09-00-00.bak';
+    final protected = BackupRetentionArtifacts.protectedNames(
+      cutoff: DateTime(2026, 11, 28),
+      artifacts: [
+        BackupRetentionArtifact(name: prior, date: DateTime(2026, 11, 20)),
+        BackupRetentionArtifact(name: early, date: DateTime(2026, 11, 22)),
+        BackupRetentionArtifact(name: recent, date: DateTime(2026, 11, 30)),
+        BackupRetentionArtifact(name: next, date: DateTime(2026, 12)),
+      ],
+    );
+    expect(protected, containsAll([prior, early, recent, next]));
+  });
+
+  test('SQL fullSingle backs a differential until its retention expires', () {
+    const full = 'sales_fullSingle_2026-11-01T01-00-00.bak.zip';
+    const differential = 'sales_differential_2026-11-30T09-00-00.bak';
+    const newer = 'sales_fullSingle_2026-12-01T09-00-00.bak';
+    final artifacts = [
+      BackupRetentionArtifact(name: full, date: DateTime(2026, 11)),
+      BackupRetentionArtifact(name: differential, date: DateTime(2026, 11, 30)),
+      BackupRetentionArtifact(name: newer, date: DateTime(2026, 12)),
+    ];
+    expect(
+      BackupRetentionArtifacts.protectedNames(
+        artifacts: artifacts,
+        cutoff: DateTime(2026, 11, 28),
+      ),
+      containsAll([full, differential, newer]),
+    );
+    expect(
+      BackupRetentionArtifacts.protectedNames(
+        artifacts: artifacts,
+        cutoff: DateTime(2026, 12),
+      ),
+      {newer},
+    );
+  });
+
+  test('legacy SQL parts can expire only after a complete replacement', () {
+    const part = 'db_full_2026-11-02T01-00-00.part1of2.bak';
+    const complete = 'db_full_2026-12-01T01-00-00.bak.stripes-2-key.zip';
+    final artifacts = [
+      BackupRetentionArtifact(name: part, date: DateTime(2026, 11, 2)),
+    ];
+    final cutoff = DateTime(2026, 11, 28);
+    expect(
+      BackupRetentionArtifacts.protectedNames(
+        artifacts: artifacts,
+        cutoff: cutoff,
+      ),
+      {part},
+    );
+    artifacts.add(
+      BackupRetentionArtifact(name: complete, date: DateTime(2026, 12)),
+    );
+    expect(
+      BackupRetentionArtifacts.protectedNames(
+        artifacts: artifacts,
+        cutoff: cutoff,
+      ),
+      {complete},
+    );
+  });
+
   group('BackupRetentionArtifacts.protectedNames', () {
     final cutoff = DateTime(2026, 11, 28);
 

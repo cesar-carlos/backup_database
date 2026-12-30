@@ -5,6 +5,7 @@ import 'package:backup_database/core/constants/destination_retry_constants.dart'
 import 'package:backup_database/core/errors/failure.dart';
 import 'package:backup_database/core/errors/failure_codes.dart';
 import 'package:backup_database/core/logging/log_context.dart';
+import 'package:backup_database/core/utils/backup_retention_artifacts.dart';
 import 'package:backup_database/core/utils/byte_format.dart';
 import 'package:backup_database/core/utils/circuit_breaker.dart';
 import 'package:backup_database/core/utils/logger_service.dart';
@@ -75,6 +76,13 @@ class DestinationOrchestratorImpl implements IDestinationOrchestrator {
         return UploadCancellation.cancelledResult();
       }
 
+      if (BackupRetentionArtifacts.isLooseStripe(sourceFilePath)) {
+        return const rd.Failure(
+          ValidationFailure(
+            message: 'Parte isolada de backup SQL Server. Envie o pacote com todas as partes.',
+          ),
+        );
+      }
       if (!destination.enabled) {
         return const rd.Failure(
           ValidationFailure(message: 'Destino desabilitado.'),

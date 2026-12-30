@@ -115,12 +115,8 @@ class NextcloudUploader {
           await _folderOps.ensureFolderExists(
             dio: dio,
             config: config,
-            path: baseFolderPath,
-          );
-          await _folderOps.ensureFolderExists(
-            dio: dio,
-            config: config,
             path: dateFolderPath,
+            cancelToken: cancellation.token,
           );
           UploadCancellation.throwIfCancelled(isCancelled);
 
@@ -169,6 +165,7 @@ class NextcloudUploader {
               uploadUrl: resolvedStagingUrl,
               fileSize: fileSize,
               localSha256: localSha256,
+              cancelToken: cancellation.token,
               enableStrongIntegrityValidation:
                   config.enableStrongIntegrityValidation,
               enableReadBackValidation: config.enableReadBackValidation,

@@ -66,36 +66,70 @@ class NextcloudWebdavUtils {
   static List<NextcloudPropfindChild> parseChildrenFromPropfind({
     required String xmlStr,
     required String requestedPath,
+    bool strict = false,
   }) {
-    if (xmlStr.trim().isEmpty) return const [];
-
-    final requestedName = extractLastSegment(requestedPath);
-    final document = xml.XmlDocument.parse(xmlStr);
-    final responses = document.findAllElements(
-      'response',
-      namespaceUri: 'DAV:',
-    );
-
-    final children = <NextcloudPropfindChild>[];
-    for (final res in responses) {
-      final href = res
-          .findElements('href', namespaceUri: 'DAV:')
-          .firstOrNull
-          ?.innerText;
-      if (href == null || href.isEmpty) continue;
-
-      final name = extractLastSegment(href);
-      if (name.isEmpty) continue;
-      if (requestedName.isNotEmpty && name == requestedName) continue;
-
-      final isCollection = res
-          .findAllElements('collection', namespaceUri: 'DAV:')
-          .isNotEmpty;
-      children.add(
-        NextcloudPropfindChild(name: name, isCollection: isCollection),
-      );
+    const invalid = FormatException('Listagem WebDAV incompleta ou ambígua.');
+    final root = xml.XmlDocument.parse(xmlStr).rootElement;
+    if (root.localName != 'multistatus' || root.namespaceUri != 'DAV:') {
+      throw invalid;
+    }
+    List<String> pathOf(String raw) {
+      final parts = Uri.parse(raw).pathSegments
+          .where((p) => p.isNotEmpty)
+          .toList();
+      if (parts.any(
+        (p) => p == '.' || p == '..' || p.contains('/') || p.contains(r'\'),
+      )) {
+        throw invalid;
+      }
+      return parts;
     }
 
+    final requested = pathOf(requestedPath);
+    final children = <NextcloudPropfindChild>[];
+    final names = <String>{};
+    var foundSelf = false;
+    for (final res in root.findElements('response', namespaceUri: 'DAV:')) {
+      final href = res
+          .findElements('href', namespaceUri: 'DAV:')
+          .single
+          .innerText
+          .trim();
+      if (href.isEmpty) throw invalid;
+      final parts = pathOf(href);
+      if (parts.length < requested.length ||
+          parts.length > requested.length + 1) {
+        throw invalid;
+      }
+      for (var i = 0; i < requested.length; i++) {
+        if (parts[i] != requested[i]) throw invalid;
+      }
+      final statuses = res.findAllElements('status', namespaceUri: 'DAV:');
+      if ((strict && statuses.isEmpty) ||
+          statuses.any(
+            (element) =>
+                !RegExp(r'^HTTP/\S+\s+2\d\d(?:\s|$)')
+                    .hasMatch(element.innerText.trim()),
+          )) {
+        throw invalid;
+      }
+      final type = res
+          .findAllElements('resourcetype', namespaceUri: 'DAV:')
+          .single;
+      final isCollection = type
+          .findElements('collection', namespaceUri: 'DAV:')
+          .isNotEmpty;
+      if (parts.length == requested.length) {
+        if (foundSelf || !isCollection) throw invalid;
+        foundSelf = true;
+        continue;
+      }
+      if (!names.add(parts.last)) throw invalid;
+      children.add(
+        NextcloudPropfindChild(name: parts.last, isCollection: isCollection),
+      );
+    }
+    if (!foundSelf) throw invalid;
     return children;
   }
 
@@ -139,8 +173,4 @@ class NextcloudWebdavUtils {
     if (segments.isEmpty) return '';
     return Uri.decodeComponent(segments.last);
   }
-}
-
-extension _FirstOrNull<E> on Iterable<E> {
-  E? get firstOrNull => isEmpty ? null : first;
 }

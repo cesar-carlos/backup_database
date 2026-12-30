@@ -55,6 +55,49 @@ http.Response _json(Object data, [int status = 200]) => http.Response(
 );
 
 void main() {
+  test(
+    'Drive retries transient folder lookup errors within the upload budget',
+    () async {
+      final temp = await Directory.systemTemp.createTemp('drive503-');
+      addTearDown(() => temp.delete(recursive: true));
+      final source = await File('${temp.path}/file.bak')
+          .writeAsBytes([1, 2, 3]);
+      final service = _AuthService();
+      when(service.signInSilently).thenAnswer(
+        (_) async => const rd.Success(
+          GoogleAuthResult(accessToken: 'token', email: 'test@example.test'),
+        ),
+      );
+      final auth = GoogleDriveAuthClient(service);
+      var gets = 0;
+      var attempts = 0;
+      final uploader = GoogleDriveUploader(
+        auth,
+        GoogleDriveFolderOps(auth),
+        retryDelay: Duration.zero,
+        clientFactory: () => MockClient((request) async {
+          gets++;
+          return _json({
+            'error': {'code': 503, 'message': 'temporarily unavailable'},
+          }, 503);
+        }),
+      );
+      final result = await uploader.upload(
+        sourceFilePath: source.path,
+        onAttempt: () => attempts++,
+        config: const GoogleDriveDestinationConfig(
+          folderId: 'root',
+          folderName: 'Backups',
+          accessToken: '',
+          refreshToken: '',
+        ),
+      );
+      expect(result.isError(), isTrue);
+      expect(attempts, 3);
+      expect(gets, 3);
+    },
+  );
+
   for (final renewing in [false, true]) {
     for (final connectionFailure in [false, true]) {
       test(

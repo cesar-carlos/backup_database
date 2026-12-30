@@ -56,7 +56,7 @@ class BackupRetentionArtifacts {
   };
 
   static final RegExp _chainTokenPattern = RegExp(
-    r'_((?:nbackup_B\d+)|incremental|differential|log|fullSingle|full)_',
+    r'_(nbackup_B\d+|incremental|differential|log|fullSingle|full)_(?=\d{4}-\d{2}-\d{2})',
     caseSensitive: false,
   );
 
@@ -107,77 +107,131 @@ class BackupRetentionArtifacts {
       RetentionCutoff.dateFromFileName(dirName) != null;
 
   static ({String stem, bool isFull})? parseChainName(String name) {
-    final match = _chainTokenPattern.firstMatch(_normalizedName(name));
+    final normalized = _normalizedName(name);
+    final match = _chainTokenPattern.allMatches(normalized).lastOrNull;
     if (match == null) return null;
     final token = match.group(1)!.toLowerCase();
     return (
-      stem: _normalizedName(name).substring(0, match.start),
+      stem: normalized.substring(0, match.start),
       isFull: token == 'full' || token == 'fullsingle',
     );
   }
 
-  /// Names that must not be deleted: last restorable chain, plus any
-  /// chain whose full is still inside [cutoff].
+  static final _stripe = RegExp(
+    r'\.part\d+of\d+(?:_b[a-f0-9]{8})?(?:\.bak(?:[._]|$)|$)',
+    caseSensitive: false,
+  );
+  static bool isLooseStripe(String name) => _stripe.hasMatch(p.basename(name));
+
+  static final _typeHint = RegExp(
+    r'_(?:nbackup_b\d+|incremental|differential|log|fullsingle|full)_',
+  );
+
+  static final _shortId = RegExp(r'_b[a-f0-9]{8}(?=\.)');
+  static final _archive = RegExp(r'\.(zip|rar|7z|gz|bz2|xz|zst)$');
+  static final _physicalIncremental = RegExp(r'_incremental_\d{4}-\d{2}-\d{2}');
+
+  static String _family(String name, bool physicalPostgres) {
+    final lower = name.toLowerCase();
+    final tag = _chainTokenPattern.allMatches(lower).last;
+    final token = tag[1]!;
+    final tail = lower
+        .substring(tag.end)
+        .replaceFirst(_shortId, '')
+        .replaceFirst(_archive, '');
+    // SQL Server produces a physical .bak for both full variants. A
+    // Firebird gbak or PostgreSQL pg_dump cannot base a physical chain.
+    if (token == 'fullsingle' &&
+        !tail.endsWith('.bak') &&
+        !tail.contains('.bak.stripes-')) {
+      return 'single:${p.extension(tail)}';
+    }
+    if (token.startsWith('nbackup') || tail.endsWith('.nbk')) return 'nbackup';
+    if (tail.endsWith('.fbk') || tail.endsWith('.gbk')) return 'gbak';
+    if (token == 'incremental' ||
+        looksLikeBackupDirectory(lower) ||
+        (physicalPostgres && looksLikeBackupDirectory('_${token}_$tail'))) {
+      return 'postgres';
+    }
+    return 'standard';
+  }
+
+  /// Preserve each recoverable point in the window, including its older
+  /// dependencies. A partial upload or loose stripe cannot prove a new base.
   static Set<String> protectedNames({
     required Iterable<BackupRetentionArtifact> artifacts,
     required DateTime cutoff,
   }) {
-    final parsed = <_ChainMember>[];
+    final protected = <String>{};
+    final groups = <(String, String), List<_ChainMember>>{};
+    // A bare .zip can be an older single-file backup or a pg_basebackup
+    // directory. Use physical backup names in this inventory to disambiguate.
+    final postgresStems = <String>{};
     for (final artifact in artifacts) {
-      // An incomplete upload or checksum cannot supersede a restorable full.
-      if (isTemporary(artifact.name) ||
-          artifact.name.toLowerCase().endsWith('.sha256') ||
-          (!looksLikeBackupArtifact(artifact.name) &&
-              !looksLikeBackupDirectory(artifact.name))) {
+      final name = artifact.name.toLowerCase();
+      if (isTemporary(name) || name.endsWith('.sha256')) continue;
+      if (looksLikeBackupDirectory(name) ||
+          _physicalIncremental.hasMatch(name)) {
+        final chain = parseChainName(name);
+        if (chain != null) postgresStems.add(chain.stem);
+      }
+    }
+    for (final artifact in artifacts) {
+      final name = artifact.name;
+      if (isTemporary(name) ||
+          name.toLowerCase().endsWith('.sha256') ||
+          (!looksLikeBackupArtifact(name) && !looksLikeBackupDirectory(name))) {
         continue;
       }
-      final chain = parseChainName(artifact.name);
-      if (chain == null) continue;
-      parsed.add(
-        _ChainMember(
-          name: artifact.name,
-          date: RetentionCutoff.startOfLocalDay(artifact.date),
-          stem: chain.stem,
-          isFull: chain.isFull,
-        ),
+      final chain = parseChainName(name);
+      if (chain == null) {
+        if (_typeHint.hasMatch(name.toLowerCase()) || _stripe.hasMatch(name)) {
+          protected.add(name);
+        }
+        continue;
+      }
+      final key = (
+        chain.stem,
+        _family(name, postgresStems.contains(chain.stem)),
       );
+      groups
+          .putIfAbsent(key, () => [])
+          .add(
+            _ChainMember(
+              name: name,
+              date: RetentionCutoff.startOfLocalDay(artifact.date),
+              // A loose device can expire after a complete replacement,
+              // but can never supersede the last complete set.
+              isFull: chain.isFull && !_stripe.hasMatch(name),
+            ),
+          );
     }
-    if (parsed.isEmpty) return const {};
-
-    final byStem = <String, List<_ChainMember>>{};
-    for (final member in parsed) {
-      byStem.putIfAbsent(member.stem, () => []).add(member);
-    }
-
-    final protected = <String>{};
-    for (final members in byStem.values) {
-      final fulls = members.where((m) => m.isFull).toList()
-        ..sort((a, b) => a.date.compareTo(b.date));
-      if (fulls.isEmpty) continue;
-
-      final lastFullDate = fulls.last.date;
-      final dependents = members.where((m) => !m.isFull).toList();
-      for (var i = 0; i < fulls.length; i++) {
-        final full = fulls[i];
-        DateTime? nextFullDate;
-        for (var j = i + 1; j < fulls.length; j++) {
-          if (fulls[j].date.isAfter(full.date)) {
-            nextFullDate = fulls[j].date;
-            break;
+    for (final members in groups.values) {
+      if (!members.any((m) => m.isFull || isLooseStripe(m.name))) continue;
+      // Work backwards in calendar days. An incremental on a full's day
+      // may precede that full, so retain the previous base in that case.
+      members.sort((a, b) => b.date.compareTo(a.date));
+      var needBase = true;
+      var index = 0;
+      while (index < members.length) {
+        final day = members[index].date;
+        final start = index;
+        var hasFull = false;
+        var hasDependent = false;
+        while (index < members.length && members[index].date == day) {
+          if (members[index++].isFull) {
+            hasFull = true;
+          } else {
+            hasDependent = true;
           }
         }
-        final isLastFull = !full.date.isBefore(lastFullDate);
-        final isWithinRetention = !full.date.isBefore(cutoff);
-        if (!isWithinRetention && !isLastFull) continue;
-
-        protected.add(full.name);
-        for (final dependent in dependents) {
-          if (dependent.date.isBefore(full.date)) continue;
-          if (nextFullDate != null && !dependent.date.isBefore(nextFullDate)) {
-            continue;
-          }
-          protected.add(dependent.name);
+        final inWindow = !day.isBefore(cutoff);
+        if (!needBase && !inWindow) break;
+        for (var i = start; i < index; i++) {
+          protected.add(members[i].name);
         }
+        if (hasFull) needBase = false;
+        if (hasDependent) needBase = true;
       }
     }
     return protected;
@@ -195,12 +249,10 @@ class _ChainMember {
   const _ChainMember({
     required this.name,
     required this.date,
-    required this.stem,
     required this.isFull,
   });
 
   final String name;
   final DateTime date;
-  final String stem;
   final bool isFull;
 }

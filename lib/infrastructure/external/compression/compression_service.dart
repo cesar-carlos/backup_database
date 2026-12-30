@@ -141,6 +141,11 @@ class CompressionService implements ICompressionService {
           }
         }
 
+        if (format == CompressionFormat.rar) {
+          return const rd.Failure(
+            FileSystemFailure(message: 'Falha ao criar ou verificar o RAR.'),
+          );
+        }
         LoggerService.warning('WinRAR falhou, tentando biblioteca archive...');
       }
 

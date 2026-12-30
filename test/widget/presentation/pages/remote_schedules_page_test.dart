@@ -1,5 +1,6 @@
 import 'dart:io';
 
+import 'package:backup_database/application/providers/remote_file_transfer_provider.dart';
 import 'package:backup_database/application/providers/remote_schedules_provider.dart';
 import 'package:backup_database/application/providers/server_connection_provider.dart';
 import 'package:backup_database/core/di/service_locator.dart' as di;
@@ -8,9 +9,11 @@ import 'package:backup_database/core/theme/app_theme.dart';
 import 'package:backup_database/domain/entities/schedule.dart';
 import 'package:backup_database/domain/entities/server_connection.dart';
 import 'package:backup_database/domain/repositories/i_connection_log_repository.dart';
+import 'package:backup_database/domain/repositories/i_file_transfer_history.dart';
 import 'package:backup_database/domain/repositories/i_server_connection_repository.dart';
 import 'package:backup_database/infrastructure/protocol/execution_queue_messages.dart';
 import 'package:backup_database/presentation/pages/remote_schedules_page.dart';
+import 'package:backup_database/presentation/widgets/molecules/cancel_button.dart';
 import 'package:fluent_ui/fluent_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:mocktail/mocktail.dart';
@@ -25,6 +28,8 @@ class _MockServerConnectionRepository extends Mock
 
 class _MockConnectionLogRepository extends Mock
     implements IConnectionLogRepository {}
+
+class _Transfer extends Mock implements RemoteFileTransferProvider {}
 
 void main() {
   setUpAll(() {
@@ -79,6 +84,70 @@ void main() {
     serverConnectionProvider.dispose();
     await connectionManager.disconnect();
   });
+
+  for (final width in [800.0, 1280.0]) {
+    testWidgets(
+      'discarding a pending delivery requires confirmation at $width',
+      (tester) async {
+        await tester.binding.setSurfaceSize(Size(width, 600));
+        addTearDown(() => tester.binding.setSurfaceSize(null));
+        final transfer = _Transfer();
+        const PendingDelivery item = (
+          scheduleId: 'schedule',
+          relativePath: 'remote/run/file.bak',
+          path: 'D:/temp/file.bak',
+          runId: 'run',
+          checksum: 'test',
+          serverKey: 'server',
+          stagingKey: 'run',
+        );
+        when(() => transfer.pendingDeliveries).thenReturn([item]);
+        when(() => transfer.delivering).thenReturn(false);
+        when(() => transfer.discardDelivery(item))
+            .thenAnswer((_) async => true);
+        await tester.pumpWidget(
+          FluentApp(
+            locale: const Locale('pt', 'BR'),
+            theme: AppTheme.lightFluentTheme,
+            home: MultiProvider(
+              providers: [
+                ChangeNotifierProvider<ServerConnectionProvider>.value(
+                  value: serverConnectionProvider,
+                ),
+                ChangeNotifierProvider<RemoteSchedulesProvider>.value(
+                  value: remoteSchedulesProvider,
+                ),
+                ChangeNotifierProvider<RemoteFileTransferProvider>.value(
+                  value: transfer,
+                ),
+              ],
+              child: MediaQuery(
+                data: MediaQueryData(
+                  size: Size(width, 600),
+                  textScaler: TextScaler.linear(width == 800 ? 1.25 : 1),
+                ),
+                child: const RemoteSchedulesPage(),
+              ),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+        expect(find.text('Reenviar pendentes'), findsOneWidget);
+        await tester.tap(find.byIcon(FluentIcons.cancel));
+        await tester.pumpAndSettle();
+        expect(find.text('Descartar entrega pendente?'), findsOneWidget);
+        await tester.tap(find.byType(CancelButton));
+        await tester.pumpAndSettle();
+        verifyNever(() => transfer.discardDelivery(item));
+        await tester.tap(find.byIcon(FluentIcons.cancel));
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('Descartar pendência'));
+        await tester.pumpAndSettle();
+        verify(() => transfer.discardDelivery(item)).called(1);
+        expect(tester.takeException(), isNull);
+      },
+    );
+  }
 
   testWidgets(
     'shows disconnected empty state with connect CTA',

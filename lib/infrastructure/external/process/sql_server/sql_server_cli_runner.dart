@@ -167,13 +167,12 @@ class SqlServerCliRunner {
   }) {
     final fromDiskClause = backupPaths
         .map(
-          (path) =>
-              "FROM DISK = N'${escapeSqlString(path.replaceAll(r'\', '/'))}'",
+          (path) => "DISK = N'${escapeSqlString(path.replaceAll(r'\', '/'))}'",
         )
         .join(', ');
     final verifyQuery = enableChecksum
-        ? 'RESTORE VERIFYONLY $fromDiskClause WITH CHECKSUM'
-        : 'RESTORE VERIFYONLY $fromDiskClause';
+        ? 'RESTORE VERIFYONLY FROM $fromDiskClause WITH CHECKSUM'
+        : 'RESTORE VERIFYONLY FROM $fromDiskClause';
 
     return run(
       config: config,

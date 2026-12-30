@@ -106,6 +106,9 @@ class LocalBackupRetention {
         cutoff: cutoffDate,
       );
 
+      final touchedTrees = <String>{};
+      String rootOf(String path) =>
+          p.split(p.relative(path, from: directory.path)).first;
       var deletedCount = 0;
       for (final file in files) {
         if (protectedIds.isNotEmpty &&
@@ -130,6 +133,7 @@ class LocalBackupRetention {
           continue;
         }
         await file.delete();
+        touchedTrees.add(rootOf(file.path));
         deletedCount++;
         LoggerService.debug('Arquivo deletado: ${file.path}');
       }
@@ -158,16 +162,30 @@ class LocalBackupRetention {
           continue;
         }
         await dir.delete(recursive: true);
+        touchedTrees.add(rootOf(dir.path));
         deletedCount++;
         LoggerService.debug('Diretório de backup deletado: ${dir.path}');
       }
 
+      // Only prune expired date trees managed by this destination.
+      // Empty directories inside a retained physical backup are part of it.
       final emptyDirs = <Directory>[];
       await for (final entity in directory.list(
         recursive: true,
         followLinks: false,
       )) {
-        if (entity is Directory) emptyDirs.add(entity);
+        if (entity is! Directory) continue;
+        final rootName = rootOf(entity.path);
+        if (!touchedTrees.contains(rootName)) continue;
+        final date = RetentionCutoff.parseIsoDate(rootName);
+        if (date == null || !date.isBefore(cutoffDate)) continue;
+        if (backupDirs.any(
+          (d) =>
+              p.equals(d.path, entity.path) || p.isWithin(d.path, entity.path),
+        )) {
+          continue;
+        }
+        emptyDirs.add(entity);
       }
       emptyDirs.sort((a, b) => b.path.length.compareTo(a.path.length));
       for (final dir in emptyDirs) {

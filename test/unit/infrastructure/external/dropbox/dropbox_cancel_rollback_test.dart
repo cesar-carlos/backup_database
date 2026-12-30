@@ -34,6 +34,53 @@ class _Client extends DropboxAuthClient {
 
 void main() {
   test(
+    'Dropbox retries transient folder lookup errors within the upload budget',
+    () async {
+      final temp = await Directory.systemTemp.createTemp('box503-');
+      addTearDown(() => temp.delete(recursive: true));
+      final source = await File('${temp.path}/file.bak')
+          .writeAsBytes([1, 2, 3]);
+      var gets = 0;
+      var attempts = 0;
+      final dio = Dio()
+        ..interceptors.add(
+          InterceptorsWrapper(
+            onRequest: (request, handler) {
+              gets++;
+              handler.reject(
+                DioException(
+                  requestOptions: request,
+                  type: DioExceptionType.badResponse,
+                  response: Response<dynamic>(
+                    requestOptions: request,
+                    statusCode: 503,
+                  ),
+                ),
+              );
+            },
+          ),
+        );
+      addTearDown(() => dio.close(force: true));
+      final client = _Client(dio);
+      final result =
+          await DropboxDestinationService.withDependencies(
+            client,
+            DropboxFolderOps(client),
+            const DropboxSimpleUploader(),
+            const DropboxResumableUploader(),
+            _Retention(),
+          ).upload(
+            sourceFilePath: source.path,
+            onAttempt: () => attempts++,
+            config: const DropboxDestinationConfig(folderPath: ''),
+          );
+      expect(result.isError(), isTrue);
+      expect(attempts, 3);
+      expect(gets, 3);
+    },
+  );
+
+  test(
     'should delete committed Dropbox file when upload is cancelled',
     () async {
       final temp = await Directory.systemTemp.createTemp('dropbox_cancel_');

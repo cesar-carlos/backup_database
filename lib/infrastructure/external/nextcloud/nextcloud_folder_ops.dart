@@ -18,112 +18,72 @@ class NextcloudFolderOps {
     required Dio dio,
     required NextcloudDestinationConfig config,
     required String path,
+    CancelToken? cancelToken,
   }) async {
-    final url = NextcloudWebdavUtils.buildDavUrl(
-      serverUrl: config.serverUrl,
-      username: config.username,
-      path: path,
-    );
-
-    try {
-      await dio.requestUri(url, options: Options(method: 'MKCOL'));
-    } on DioException catch (e) {
-      final statusCode = e.response?.statusCode;
-      if (statusCode == 405 || statusCode == 409) {
-        // 405: já existe, 409: pode ocorrer dependendo do servidor; ignorar
-        return;
+    final segments = path.split('/').where((s) => s.isNotEmpty).toList();
+    for (var i = 1; i <= segments.length; i++) {
+      final current = '/${segments.take(i).join('/')}';
+      final url = NextcloudWebdavUtils.buildDavUrl(
+        serverUrl: config.serverUrl,
+        username: config.username,
+        path: current,
+      );
+      try {
+        final response = await dio.requestUri(
+          url,
+          cancelToken: cancelToken,
+          options: Options(method: 'MKCOL'),
+        );
+        if (response.statusCode != 201) {
+          throw const FormatException(
+            'Criação da pasta WebDAV não confirmada.',
+          );
+        }
+      } on DioException catch (e) {
+        if (e.response?.statusCode != 405) rethrow;
+        // A resource already exists. Verify that it is a collection.
+        await _list(dio, url, depth: '0', cancelToken: cancelToken);
       }
-      rethrow;
     }
   }
 
-  Future<List<String>> listCollections({
+  Future<List<NextcloudPropfindChild>> listChildren({
     required Dio dio,
     required NextcloudDestinationConfig config,
     required String path,
-  }) async {
-    final url = NextcloudWebdavUtils.buildDavUrl(
+  }) => _list(
+    dio,
+    NextcloudWebdavUtils.buildDavUrl(
       serverUrl: config.serverUrl,
       username: config.username,
       path: path,
-    );
+    ),
+    depth: '1',
+  );
 
-    final response = await dio.requestUri(
-      url,
-      data: _propfindResourcetypeBody,
-      options: Options(
-        method: 'PROPFIND',
-        headers: {'Depth': '1', 'Content-Type': 'application/xml'},
-      ),
-    );
-
-    final data = response.data;
-    final xmlStr = data is String ? data : data?.toString() ?? '';
-    if (xmlStr.isEmpty) return const [];
-
-    return NextcloudWebdavUtils.parseCollectionNamesFromPropfind(
-      xmlStr: xmlStr,
-      requestedPath: url.path,
-    );
-  }
-
-  Future<List<String>> listDirectChildNames({
-    required Dio dio,
-    required NextcloudDestinationConfig config,
-    required String folderPath,
+  Future<List<NextcloudPropfindChild>> _list(
+    Dio dio,
+    Uri url, {
+    required String depth,
+    CancelToken? cancelToken,
   }) async {
-    final url = NextcloudWebdavUtils.buildDavUrl(
-      serverUrl: config.serverUrl,
-      username: config.username,
-      path: folderPath,
-    );
-
     final response = await dio.requestUri(
       url,
       data: _propfindResourcetypeBody,
+      cancelToken: cancelToken,
       options: Options(
         method: 'PROPFIND',
-        headers: {'Depth': '1', 'Content-Type': 'application/xml'},
+        responseType: ResponseType.plain,
+        headers: {'Depth': depth, 'Content-Type': 'application/xml'},
       ),
     );
-
-    final data = response.data;
-    final xmlStr = data is String ? data : data?.toString() ?? '';
-    if (xmlStr.isEmpty) return const [];
-
-    return NextcloudWebdavUtils.parseDirectChildNamesFromPropfind(
-      xmlStr: xmlStr,
+    if (response.statusCode != 207 || response.data is! String) {
+      throw const FormatException('Listagem WebDAV não confirmada.');
+    }
+    return NextcloudWebdavUtils.parseChildrenFromPropfind(
+      xmlStr: response.data as String,
       requestedPath: url.path,
-    );
-  }
-
-  Future<List<String>> listFiles({
-    required Dio dio,
-    required NextcloudDestinationConfig config,
-    required String path,
-  }) async {
-    final url = NextcloudWebdavUtils.buildDavUrl(
-      serverUrl: config.serverUrl,
-      username: config.username,
-      path: path,
-    );
-
-    final response = await dio.requestUri(
-      url,
-      data: _propfindResourcetypeBody,
-      options: Options(
-        method: 'PROPFIND',
-        headers: {'Depth': '1', 'Content-Type': 'application/xml'},
-      ),
-    );
-
-    final data = response.data;
-    final xmlStr = data is String ? data : data?.toString() ?? '';
-    if (xmlStr.isEmpty) return const [];
-
-    return NextcloudWebdavUtils.parseFileNamesFromPropfind(
-      xmlStr: xmlStr,
-      requestedPath: url.path,
+      strict: true,
     );
   }
 }

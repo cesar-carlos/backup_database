@@ -87,7 +87,7 @@ class DropboxRetention {
         if (name == null || path == null) continue;
 
         try {
-          deletedCount += await _cleanEntry(
+          final result = await _cleanEntry(
             dio: dio,
             entry: entry,
             name: name,
@@ -97,6 +97,7 @@ class DropboxRetention {
             protectedChainNames: protectedChain,
             preloadedChildren: folderChildren[path],
           );
+          deletedCount += result.deleted;
         } on Object catch (e, s) {
           cleanupError = e;
           LoggerService.error(
@@ -129,7 +130,7 @@ class DropboxRetention {
     }
   }
 
-  Future<int> _cleanEntry({
+  Future<({int deleted, bool removed})> _cleanEntry({
     required Dio dio,
     required Map<String, dynamic> entry,
     required String name,
@@ -143,9 +144,24 @@ class DropboxRetention {
     final tag = entry['.tag'] as String?;
     if (tag == 'folder') {
       final folderDate = RetentionCutoff.parseIsoDate(name);
-      if (folderDate == null || !folderDate.isBefore(cutoffDate)) return 0;
+      if (folderDate == null || !folderDate.isBefore(cutoffDate)) {
+        return (deleted: 0, removed: false);
+      }
 
       final children = preloadedChildren ?? await _listFolderEntries(dio, path);
+      final protectedHere = {...protectedChainNames};
+      if (preloadedChildren == null) {
+        final nested = <BackupRetentionArtifact>[];
+        for (final child in children) {
+          _collectChainArtifact(nested, child, folderDate: folderDate);
+        }
+        protectedHere.addAll(
+          BackupRetentionArtifacts.protectedNames(
+            artifacts: nested,
+            cutoff: cutoffDate,
+          ),
+        );
+      }
       var deletedCount = 0;
       var keepFolder = false;
       for (final child in children) {
@@ -163,42 +179,46 @@ class DropboxRetention {
           path: childPath,
           cutoffDate: cutoffDate,
           protectedShortIds: protectedShortIds,
-          protectedChainNames: protectedChainNames,
+          protectedChainNames: protectedHere,
           parentName: name,
         );
-        if (removed == 0) keepFolder = true;
-        deletedCount += removed;
+        if (!removed.removed) keepFolder = true;
+        deletedCount += removed.deleted;
       }
       if (keepFolder) {
         LoggerService.debug(
           'Pasta Dropbox mantida (conteúdo protegido ou não-backup): $name',
         );
-        return deletedCount;
+        return (deleted: deletedCount, removed: false);
       }
 
+      // A descendant may have been removed while its parent survived.
+      if ((await _listFolderEntries(dio, path)).isNotEmpty) {
+        return (deleted: deletedCount, removed: false);
+      }
       await _deletePath(dio, path);
       LoggerService.debug('Pasta Dropbox removida: $name');
-      return deletedCount + 1;
+      return (deleted: deletedCount + 1, removed: true);
     }
 
-    if (tag != 'file') return 0;
+    if (tag != 'file') return (deleted: 0, removed: false);
     if (!BackupRetentionArtifacts.looksLikeBackupArtifact(
       name,
       parentName: parentName,
     )) {
-      return 0;
+      return (deleted: 0, removed: false);
     }
     if (ProtectedBackupFile.matchesName(name, protectedShortIds)) {
       LoggerService.debug(
         'Arquivo Dropbox protegido (retenção Sybase): $name',
       );
-      return 0;
+      return (deleted: 0, removed: false);
     }
     if (BackupRetentionArtifacts.isProtectedName(name, protectedChainNames)) {
       LoggerService.debug(
         'Arquivo Dropbox protegido (cadeia de restore): $name',
       );
-      return 0;
+      return (deleted: 0, removed: false);
     }
 
     final fileDate = parentName != null
@@ -211,11 +231,13 @@ class DropboxRetention {
             name: name,
             modified: _entryModifiedAt(entry),
           );
-    if (fileDate == null || !fileDate.isBefore(cutoffDate)) return 0;
+    if (fileDate == null || !fileDate.isBefore(cutoffDate)) {
+      return (deleted: 0, removed: false);
+    }
 
     await _deletePath(dio, path);
     LoggerService.debug('Arquivo Dropbox removido: $name');
-    return 1;
+    return (deleted: 1, removed: true);
   }
 
   Future<void> _deletePath(Dio dio, String path) {
@@ -251,12 +273,15 @@ class DropboxRetention {
         return response.data as Map<String, dynamic>;
       });
 
-      final page = data['entries'] as List<dynamic>? ?? [];
+      final page = data['entries'] as List<dynamic>;
       for (final entry in page) {
-        if (entry is Map<String, dynamic>) entries.add(entry);
+        if (entry is! Map<String, dynamic>) {
+          throw const DropboxFailure(message: 'Listagem Dropbox incompleta.');
+        }
+        entries.add(entry);
       }
 
-      hasMore = data['has_more'] as bool? ?? false;
+      hasMore = data['has_more'] as bool;
       cursor = data['cursor'] as String?;
       if (hasMore) {
         if (cursor == null || cursor.isEmpty) {

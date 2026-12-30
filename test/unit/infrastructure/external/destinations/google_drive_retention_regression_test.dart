@@ -66,6 +66,58 @@ const _config = GoogleDriveDestinationConfig(
 );
 
 void main() {
+  test('Drive keeps ancestors of a partially cleaned folder', () async {
+    final deleted = <String>[];
+    final client = _Client(
+      MockClient((request) async {
+        if (request.method == 'DELETE') {
+          deleted.add(request.url.pathSegments.last);
+          return http.Response('', 204);
+        }
+        final q = request.url.queryParameters['q']!;
+        if (q.contains('name =')) {
+          return _json({
+            'files': [
+              {'id': 'main'},
+            ],
+          });
+        }
+        if (q.contains("'main' in parents")) {
+          return _json({
+            'files': [
+              {'id': 'old', 'name': '2026-11-01', 'mimeType': _folderMime},
+            ],
+          });
+        }
+        if (q.contains("'old' in parents")) {
+          return _json({
+            'files': [
+              {'id': 'sub', 'name': 'docs', 'mimeType': _folderMime},
+            ],
+          });
+        }
+        return _json({
+          'files': [
+            {'id': 'doc', 'name': 'notes.txt', 'mimeType': 'text/plain'},
+            {
+              'id': 'bak',
+              'name': 'sample_2026-11-01.bak',
+              'mimeType': 'application/octet-stream',
+              'modifiedTime': '2026-11-01T00:00:00Z',
+            },
+          ],
+        });
+      }),
+    );
+    addTearDown(client.close);
+    final result = await _retentionOf(
+      client,
+      clock: () => DateTime(2026, 12, 3),
+    ).cleanOldBackups(config: _config.copyWith(retentionDays: 5));
+    expect(result.getOrThrow(), 1);
+    expect(deleted, ['bak']);
+  });
+
   for (final scenario in [
     'protected',
     'later-folder',
@@ -234,7 +286,8 @@ void main() {
           }
           return _json({
             'files': [
-              {'id': 'file-old', 'name': 'db_2000-01-01.bak'},
+              if (!deleted.contains('file-old'))
+                {'id': 'file-old', 'name': 'db_2000-01-01.bak'},
             ],
           });
         }),

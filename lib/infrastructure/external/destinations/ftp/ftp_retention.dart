@@ -130,7 +130,10 @@ class FtpRetention {
         cutoff: cutoffDate,
       );
 
+      final processed = <String>{};
       for (final item in items) {
+        // Both the backup and its checksum are entries in this listing.
+        if (!processed.add(item.name)) continue;
         try {
           deletedCount += await _cleanListedItem(
             ftp: ftp,
@@ -146,6 +149,9 @@ class FtpRetention {
             'Não foi possível processar a retenção de ${item.name}',
             e,
           );
+          // A failed CWD (including the return in finally) makes every
+          // subsequent relative path unsafe on this connection.
+          if (_isDateFolderEntry(item)) break;
         }
       }
 
@@ -253,13 +259,6 @@ class FtpRetention {
       throw const FtpFailure(
         message: 'FTP recusou a exclusão na retenção.',
       );
-    }
-    if (!isSidecar) {
-      try {
-        await ftp.deleteFile('$fileName$sidecarSuffix');
-      } on Object {
-        // Sidecar is best-effort; it may not exist.
-      }
     }
     LoggerService.debug('Arquivo FTP removido: $fileName');
     return 1;

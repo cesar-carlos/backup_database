@@ -150,6 +150,37 @@ class _RemoteSchedulesPageState extends State<RemoteSchedulesPage> {
                                   },
                             child: const Text('Reenviar pendentes'),
                           ),
+                          Tooltip(
+                            message: 'Descartar pendência',
+                            child: IconButton(
+                              icon: const Icon(FluentIcons.cancel),
+                              onPressed: transfer.delivering
+                                  ? null
+                                  : () async {
+                                      final confirmed =
+                                          await MessageModal.showConfirm(
+                                            context,
+                                            title:
+                                                'Descartar entrega pendente?',
+                                            message: 'O reenvio será removido da fila. As cópias locais e do servidor serão mantidas.',
+                                            confirmLabel: 'Descartar pendência',
+                                          );
+                                      if (!confirmed || !context.mounted) {
+                                        return;
+                                      }
+                                      final ok = await transfer.discardDelivery(
+                                        pending,
+                                      );
+                                      if (!ok && context.mounted) {
+                                        await MessageModal.showError(
+                                          context,
+                                          title: 'Entrega pendente',
+                                          message: transfer.error ?? 'Não foi possível remover a pendência.',
+                                        );
+                                      }
+                                    },
+                            ),
+                          ),
                         ],
                       ),
                   ],

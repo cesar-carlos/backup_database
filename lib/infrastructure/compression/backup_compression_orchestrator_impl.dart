@@ -44,6 +44,11 @@ class BackupCompressionOrchestratorImpl
     }
 
     try {
+      final stripes =
+          databaseType == DatabaseType.sqlServer &&
+              await Directory(backupPath).exists()
+          ? await _stripeSizes(backupPath)
+          : null;
       String? compressionOutputPath;
 
       // Special naming for Sybase full backups
@@ -93,7 +98,20 @@ class BackupCompressionOrchestratorImpl
       final validation = await _validateCompressedArtifact(
         result.compressedPath,
         format,
+        stripes,
       );
+      if (stripes != null &&
+          (result.originalSize !=
+                  stripes.values.fold<int>(0, (n, size) => n + size) ||
+              !await _unchanged(backupPath, stripes))) {
+        await BackupArtifactUtils.safeDeletePartial(result.compressedPath);
+        return const Failure(
+          core_errors.BackupCompressionFailure(
+            message:
+                'Conjunto de partes SQL Server alterado durante a compactação.',
+          ),
+        );
+      }
       if (validation != null) {
         // ZIP corrompido — apaga o lixo, preserva o original.
         await BackupArtifactUtils.safeDeletePartial(result.compressedPath);
@@ -141,6 +159,40 @@ class BackupCompressionOrchestratorImpl
     }
   }
 
+  static Future<Map<String, int>> _stripeSizes(String path) async {
+    final match = RegExp(r'^(.+)\.stripes-([2-4])-[^/\\]+$')
+        .firstMatch(p.basename(path));
+    if (match == null) {
+      throw const FormatException(
+        'Diretório SQL Server sem identificação das partes.',
+      );
+    }
+    final base = match[1]!;
+    final count = int.parse(match[2]!);
+    final names = {
+      for (var index = 1; index <= count; index++)
+        '${p.basenameWithoutExtension(base)}.part${index}of$count${p.extension(base)}',
+    };
+    final sizes = <String, int>{};
+    await for (final file in Directory(path).list(followLinks: false)) {
+      final name = p.basename(file.path);
+      if (file is! File ||
+          !names.remove(name) ||
+          (sizes[name] = await file.length()) <= 0) {
+        throw const FormatException('Parte SQL Server inválida ou inesperada.');
+      }
+    }
+    if (names.isNotEmpty) {
+      throw const FormatException('Conjunto SQL Server incompleto.');
+    }
+    return sizes;
+  }
+
+  static Future<bool> _unchanged(String path, Map<String, int> expected) async {
+    final sizes = await _stripeSizes(path);
+    return expected.entries.every((e) => sizes[e.key] == e.value);
+  }
+
   /// Valida o artefato comprimido. Retorna `null` se OK ou uma mensagem
   /// de erro caso o arquivo esteja corrompido / faltando / vazio.
   ///
@@ -151,6 +203,7 @@ class BackupCompressionOrchestratorImpl
   Future<String?> _validateCompressedArtifact(
     String compressedPath,
     CompressionFormat format,
+    Map<String, int>? stripes,
   ) async {
     final file = File(compressedPath);
     if (!await file.exists()) {
@@ -163,12 +216,25 @@ class BackupCompressionOrchestratorImpl
 
     if (format == CompressionFormat.zip) {
       try {
-        final bytes = await file.readAsBytes();
-        final archive = ZipDecoder().decodeBytes(bytes, verify: true);
-        if (archive.files.isEmpty) {
-          return 'ZIP válido mas sem entradas (vazio)';
+        final input = InputFileStream(file.path);
+        try {
+          final archive = ZipDecoder().decodeStream(input, verify: true);
+          if (archive.files.isEmpty) {
+            return 'ZIP válido mas sem entradas (vazio)';
+          }
+          if (stripes != null) {
+            final missing = Map.of(stripes);
+            for (final entry in archive.files) {
+              if (!entry.isFile || missing.remove(entry.name) != entry.size) {
+                return 'Parte SQL Server inesperada ou truncada no ZIP';
+              }
+            }
+            if (missing.isNotEmpty) return 'ZIP SQL Server incompleto';
+          }
+          return null;
+        } finally {
+          await input.close();
         }
-        return null;
       } on Object catch (e) {
         return 'ZIP corrompido: $e';
       }
