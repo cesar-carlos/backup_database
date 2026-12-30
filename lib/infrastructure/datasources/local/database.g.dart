@@ -13288,6 +13288,17 @@ class $FileTransfersTableTable extends FileTransfersTable
     type: DriftSqlType.string,
     requiredDuringInsert: true,
   );
+  static const VerificationMeta _deliveryJsonMeta = const VerificationMeta(
+    'deliveryJson',
+  );
+  @override
+  late final GeneratedColumn<String> deliveryJson = GeneratedColumn<String>(
+    'delivery_json',
+    aliasedName,
+    true,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+  );
   static const VerificationMeta _checksumMeta = const VerificationMeta(
     'checksum',
   );
@@ -13322,6 +13333,7 @@ class $FileTransfersTableTable extends FileTransfersTable
     completedAt,
     sourcePath,
     destinationPath,
+    deliveryJson,
     checksum,
     runId,
   ];
@@ -13439,6 +13451,15 @@ class $FileTransfersTableTable extends FileTransfersTable
     } else if (isInserting) {
       context.missing(_destinationPathMeta);
     }
+    if (data.containsKey('delivery_json')) {
+      context.handle(
+        _deliveryJsonMeta,
+        deliveryJson.isAcceptableOrUnknown(
+          data['delivery_json']!,
+          _deliveryJsonMeta,
+        ),
+      );
+    }
     if (data.containsKey('checksum')) {
       context.handle(
         _checksumMeta,
@@ -13510,6 +13531,10 @@ class $FileTransfersTableTable extends FileTransfersTable
         DriftSqlType.string,
         data['${effectivePrefix}destination_path'],
       )!,
+      deliveryJson: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}delivery_json'],
+      ),
       checksum: attachedDatabase.typeMapping.read(
         DriftSqlType.string,
         data['${effectivePrefix}checksum'],
@@ -13541,6 +13566,7 @@ class FileTransfersTableData extends DataClass
   final DateTime? completedAt;
   final String sourcePath;
   final String destinationPath;
+  final String? deliveryJson;
   final String checksum;
 
   /// PR-6: rastreabilidade ponta-a-ponta por `runId` de execucao remota.
@@ -13561,6 +13587,7 @@ class FileTransfersTableData extends DataClass
     this.completedAt,
     required this.sourcePath,
     required this.destinationPath,
+    this.deliveryJson,
     required this.checksum,
     this.runId,
   });
@@ -13585,6 +13612,9 @@ class FileTransfersTableData extends DataClass
     }
     map['source_path'] = Variable<String>(sourcePath);
     map['destination_path'] = Variable<String>(destinationPath);
+    if (!nullToAbsent || deliveryJson != null) {
+      map['delivery_json'] = Variable<String>(deliveryJson);
+    }
     map['checksum'] = Variable<String>(checksum);
     if (!nullToAbsent || runId != null) {
       map['run_id'] = Variable<String>(runId);
@@ -13612,6 +13642,9 @@ class FileTransfersTableData extends DataClass
           : Value(completedAt),
       sourcePath: Value(sourcePath),
       destinationPath: Value(destinationPath),
+      deliveryJson: deliveryJson == null && nullToAbsent
+          ? const Value.absent()
+          : Value(deliveryJson),
       checksum: Value(checksum),
       runId: runId == null && nullToAbsent
           ? const Value.absent()
@@ -13637,6 +13670,7 @@ class FileTransfersTableData extends DataClass
       completedAt: serializer.fromJson<DateTime?>(json['completedAt']),
       sourcePath: serializer.fromJson<String>(json['sourcePath']),
       destinationPath: serializer.fromJson<String>(json['destinationPath']),
+      deliveryJson: serializer.fromJson<String?>(json['deliveryJson']),
       checksum: serializer.fromJson<String>(json['checksum']),
       runId: serializer.fromJson<String?>(json['runId']),
     );
@@ -13657,6 +13691,7 @@ class FileTransfersTableData extends DataClass
       'completedAt': serializer.toJson<DateTime?>(completedAt),
       'sourcePath': serializer.toJson<String>(sourcePath),
       'destinationPath': serializer.toJson<String>(destinationPath),
+      'deliveryJson': serializer.toJson<String?>(deliveryJson),
       'checksum': serializer.toJson<String>(checksum),
       'runId': serializer.toJson<String?>(runId),
     };
@@ -13675,6 +13710,7 @@ class FileTransfersTableData extends DataClass
     Value<DateTime?> completedAt = const Value.absent(),
     String? sourcePath,
     String? destinationPath,
+    Value<String?> deliveryJson = const Value.absent(),
     String? checksum,
     Value<String?> runId = const Value.absent(),
   }) => FileTransfersTableData(
@@ -13690,6 +13726,7 @@ class FileTransfersTableData extends DataClass
     completedAt: completedAt.present ? completedAt.value : this.completedAt,
     sourcePath: sourcePath ?? this.sourcePath,
     destinationPath: destinationPath ?? this.destinationPath,
+    deliveryJson: deliveryJson.present ? deliveryJson.value : this.deliveryJson,
     checksum: checksum ?? this.checksum,
     runId: runId.present ? runId.value : this.runId,
   );
@@ -13721,6 +13758,9 @@ class FileTransfersTableData extends DataClass
       destinationPath: data.destinationPath.present
           ? data.destinationPath.value
           : this.destinationPath,
+      deliveryJson: data.deliveryJson.present
+          ? data.deliveryJson.value
+          : this.deliveryJson,
       checksum: data.checksum.present ? data.checksum.value : this.checksum,
       runId: data.runId.present ? data.runId.value : this.runId,
     );
@@ -13741,6 +13781,7 @@ class FileTransfersTableData extends DataClass
           ..write('completedAt: $completedAt, ')
           ..write('sourcePath: $sourcePath, ')
           ..write('destinationPath: $destinationPath, ')
+          ..write('deliveryJson: $deliveryJson, ')
           ..write('checksum: $checksum, ')
           ..write('runId: $runId')
           ..write(')'))
@@ -13761,6 +13802,7 @@ class FileTransfersTableData extends DataClass
     completedAt,
     sourcePath,
     destinationPath,
+    deliveryJson,
     checksum,
     runId,
   );
@@ -13780,6 +13822,7 @@ class FileTransfersTableData extends DataClass
           other.completedAt == this.completedAt &&
           other.sourcePath == this.sourcePath &&
           other.destinationPath == this.destinationPath &&
+          other.deliveryJson == this.deliveryJson &&
           other.checksum == this.checksum &&
           other.runId == this.runId);
 }
@@ -13798,6 +13841,7 @@ class FileTransfersTableCompanion
   final Value<DateTime?> completedAt;
   final Value<String> sourcePath;
   final Value<String> destinationPath;
+  final Value<String?> deliveryJson;
   final Value<String> checksum;
   final Value<String?> runId;
   final Value<int> rowid;
@@ -13814,6 +13858,7 @@ class FileTransfersTableCompanion
     this.completedAt = const Value.absent(),
     this.sourcePath = const Value.absent(),
     this.destinationPath = const Value.absent(),
+    this.deliveryJson = const Value.absent(),
     this.checksum = const Value.absent(),
     this.runId = const Value.absent(),
     this.rowid = const Value.absent(),
@@ -13831,6 +13876,7 @@ class FileTransfersTableCompanion
     this.completedAt = const Value.absent(),
     required String sourcePath,
     required String destinationPath,
+    this.deliveryJson = const Value.absent(),
     required String checksum,
     this.runId = const Value.absent(),
     this.rowid = const Value.absent(),
@@ -13857,6 +13903,7 @@ class FileTransfersTableCompanion
     Expression<DateTime>? completedAt,
     Expression<String>? sourcePath,
     Expression<String>? destinationPath,
+    Expression<String>? deliveryJson,
     Expression<String>? checksum,
     Expression<String>? runId,
     Expression<int>? rowid,
@@ -13874,6 +13921,7 @@ class FileTransfersTableCompanion
       if (completedAt != null) 'completed_at': completedAt,
       if (sourcePath != null) 'source_path': sourcePath,
       if (destinationPath != null) 'destination_path': destinationPath,
+      if (deliveryJson != null) 'delivery_json': deliveryJson,
       if (checksum != null) 'checksum': checksum,
       if (runId != null) 'run_id': runId,
       if (rowid != null) 'rowid': rowid,
@@ -13893,6 +13941,7 @@ class FileTransfersTableCompanion
     Value<DateTime?>? completedAt,
     Value<String>? sourcePath,
     Value<String>? destinationPath,
+    Value<String?>? deliveryJson,
     Value<String>? checksum,
     Value<String?>? runId,
     Value<int>? rowid,
@@ -13910,6 +13959,7 @@ class FileTransfersTableCompanion
       completedAt: completedAt ?? this.completedAt,
       sourcePath: sourcePath ?? this.sourcePath,
       destinationPath: destinationPath ?? this.destinationPath,
+      deliveryJson: deliveryJson ?? this.deliveryJson,
       checksum: checksum ?? this.checksum,
       runId: runId ?? this.runId,
       rowid: rowid ?? this.rowid,
@@ -13955,6 +14005,9 @@ class FileTransfersTableCompanion
     if (destinationPath.present) {
       map['destination_path'] = Variable<String>(destinationPath.value);
     }
+    if (deliveryJson.present) {
+      map['delivery_json'] = Variable<String>(deliveryJson.value);
+    }
     if (checksum.present) {
       map['checksum'] = Variable<String>(checksum.value);
     }
@@ -13982,6 +14035,7 @@ class FileTransfersTableCompanion
           ..write('completedAt: $completedAt, ')
           ..write('sourcePath: $sourcePath, ')
           ..write('destinationPath: $destinationPath, ')
+          ..write('deliveryJson: $deliveryJson, ')
           ..write('checksum: $checksum, ')
           ..write('runId: $runId, ')
           ..write('rowid: $rowid')
@@ -21585,6 +21639,7 @@ typedef $$FileTransfersTableTableCreateCompanionBuilder =
       Value<DateTime?> completedAt,
       required String sourcePath,
       required String destinationPath,
+      Value<String?> deliveryJson,
       required String checksum,
       Value<String?> runId,
       Value<int> rowid,
@@ -21603,6 +21658,7 @@ typedef $$FileTransfersTableTableUpdateCompanionBuilder =
       Value<DateTime?> completedAt,
       Value<String> sourcePath,
       Value<String> destinationPath,
+      Value<String?> deliveryJson,
       Value<String> checksum,
       Value<String?> runId,
       Value<int> rowid,
@@ -21674,6 +21730,11 @@ class $$FileTransfersTableTableFilterComposer
 
   ColumnFilters<String> get destinationPath => $composableBuilder(
     column: $table.destinationPath,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get deliveryJson => $composableBuilder(
+    column: $table.deliveryJson,
     builder: (column) => ColumnFilters(column),
   );
 
@@ -21757,6 +21818,11 @@ class $$FileTransfersTableTableOrderingComposer
     builder: (column) => ColumnOrderings(column),
   );
 
+  ColumnOrderings<String> get deliveryJson => $composableBuilder(
+    column: $table.deliveryJson,
+    builder: (column) => ColumnOrderings(column),
+  );
+
   ColumnOrderings<String> get checksum => $composableBuilder(
     column: $table.checksum,
     builder: (column) => ColumnOrderings(column),
@@ -21827,6 +21893,11 @@ class $$FileTransfersTableTableAnnotationComposer
     builder: (column) => column,
   );
 
+  GeneratedColumn<String> get deliveryJson => $composableBuilder(
+    column: $table.deliveryJson,
+    builder: (column) => column,
+  );
+
   GeneratedColumn<String> get checksum =>
       $composableBuilder(column: $table.checksum, builder: (column) => column);
 
@@ -21886,6 +21957,7 @@ class $$FileTransfersTableTableTableManager
                 Value<DateTime?> completedAt = const Value.absent(),
                 Value<String> sourcePath = const Value.absent(),
                 Value<String> destinationPath = const Value.absent(),
+                Value<String?> deliveryJson = const Value.absent(),
                 Value<String> checksum = const Value.absent(),
                 Value<String?> runId = const Value.absent(),
                 Value<int> rowid = const Value.absent(),
@@ -21902,6 +21974,7 @@ class $$FileTransfersTableTableTableManager
                 completedAt: completedAt,
                 sourcePath: sourcePath,
                 destinationPath: destinationPath,
+                deliveryJson: deliveryJson,
                 checksum: checksum,
                 runId: runId,
                 rowid: rowid,
@@ -21920,6 +21993,7 @@ class $$FileTransfersTableTableTableManager
                 Value<DateTime?> completedAt = const Value.absent(),
                 required String sourcePath,
                 required String destinationPath,
+                Value<String?> deliveryJson = const Value.absent(),
                 required String checksum,
                 Value<String?> runId = const Value.absent(),
                 Value<int> rowid = const Value.absent(),
@@ -21936,6 +22010,7 @@ class $$FileTransfersTableTableTableManager
                 completedAt: completedAt,
                 sourcePath: sourcePath,
                 destinationPath: destinationPath,
+                deliveryJson: deliveryJson,
                 checksum: checksum,
                 runId: runId,
                 rowid: rowid,

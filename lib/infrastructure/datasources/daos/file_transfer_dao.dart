@@ -1,3 +1,6 @@
+import 'dart:convert';
+
+import 'package:backup_database/domain/entities/destination_delivery.dart';
 import 'package:backup_database/domain/repositories/i_file_transfer_history.dart';
 import 'package:backup_database/infrastructure/datasources/local/database.dart';
 import 'package:backup_database/infrastructure/datasources/local/tables/file_transfers_table.dart';
@@ -67,6 +70,38 @@ class FileTransferDao extends DatabaseAccessor<AppDatabase>
   Stream<List<FileTransfersTableData>> watchAll() =>
       select(fileTransfersTable).watch();
 
+  DestinationDelivery? _delivery(String? json) {
+    if (json == null) return null;
+    try {
+      return DestinationDelivery.parseList([jsonDecode(json)]).firstOrNull;
+    } on FormatException {
+      return null;
+    }
+  }
+
+  @override
+  Future<List<DestinationDelivery>> confirmedDeliveries({
+    required String runId,
+    required String checksum,
+  }) async {
+    if (runId.isEmpty || checksum.isEmpty) return const [];
+    final query = selectOnly(fileTransfersTable)
+      ..addColumns([fileTransfersTable.deliveryJson])
+      ..where(
+        fileTransfersTable.runId.equals(runId) &
+            fileTransfersTable.checksum.equals(checksum) &
+            fileTransfersTable.status.equals('completed') &
+            fileTransfersTable.deliveryJson.isNotNull(),
+      );
+    final rows = await query.get();
+    return [
+      for (final row in rows)
+        if (_delivery(row.read(fileTransfersTable.deliveryJson))
+            case final delivery? when delivery.confirmed)
+          delivery,
+    ];
+  }
+
   @override
   Future<List<FileTransferHistoryEntry>> recent({required int limit}) async {
     final query = select(fileTransfersTable)
@@ -79,6 +114,8 @@ class FileTransferDao extends DatabaseAccessor<AppDatabase>
         .map(
           (row) => FileTransferHistoryEntry(
             id: row.id,
+            delivery: _delivery(row.deliveryJson),
+            checksum: row.checksum,
             fileName: row.fileName,
             fileSize: row.fileSize,
             status: row.status,
@@ -112,7 +149,10 @@ class FileTransferDao extends DatabaseAccessor<AppDatabase>
         completedAt: Value(entry.completedAt),
         sourcePath: entry.sourcePath,
         destinationPath: entry.destinationPath,
-        checksum: '',
+        checksum: entry.checksum,
+        deliveryJson: Value(
+          entry.delivery == null ? null : jsonEncode(entry.delivery!.toJson()),
+        ),
         runId: Value(runId),
       ),
     );

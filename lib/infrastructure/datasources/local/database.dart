@@ -73,7 +73,7 @@ class AppDatabase extends _$AppDatabase implements IAppDatabaseLifecycle {
   AppDatabase.forTesting(super.executor);
 
   @override
-  int get schemaVersion => 36;
+  int get schemaVersion => 37;
 
   @override
   MigrationStrategy get migration {
@@ -1122,6 +1122,21 @@ class AppDatabase extends _$AppDatabase implements IAppDatabaseLifecycle {
               'Erro na migração v36: licenses_table.not_before',
               e,
               stackTrace,
+            );
+          }
+        }
+        if (from < 37) {
+          final columns = await customSelect(
+            'PRAGMA table_info(file_transfers_table)',
+          ).get();
+          if (columns.isEmpty) {
+            await m.createTable(fileTransfersTable);
+          } else if (!columns.any(
+            (row) => row.data['name'] == 'delivery_json',
+          )) {
+            await m.addColumn(
+              fileTransfersTable,
+              fileTransfersTable.deliveryJson,
             );
           }
         }

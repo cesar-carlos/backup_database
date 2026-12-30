@@ -69,6 +69,7 @@ class DestinationOrchestratorImpl implements IDestinationOrchestrator {
     bool Function()? isCancelled,
     String? backupId,
     UploadProgressCallback? onProgress,
+    void Function()? onAttempt,
   }) async {
     CircuitBreaker? acquiredBreaker;
     try {
@@ -76,6 +77,11 @@ class DestinationOrchestratorImpl implements IDestinationOrchestrator {
         return UploadCancellation.cancelledResult();
       }
 
+      if (!destination.enabled) {
+        return const rd.Failure(
+          ValidationFailure(message: 'Destino desabilitado.'),
+        );
+      }
       final licenseCheck = await _licensePolicyService
           .validateDestinationCapabilities(destination);
       if (licenseCheck.isError()) {
@@ -112,8 +118,10 @@ class DestinationOrchestratorImpl implements IDestinationOrchestrator {
             sourceFilePath,
             destination,
             configJson,
+            isCancelled,
             backupId,
             wrappedOnProgress,
+            onAttempt,
           );
 
         case DestinationType.ftp:
@@ -124,6 +132,7 @@ class DestinationOrchestratorImpl implements IDestinationOrchestrator {
             isCancelled,
             backupId,
             wrappedOnProgress,
+            onAttempt,
           );
 
         case DestinationType.googleDrive:
@@ -134,6 +143,7 @@ class DestinationOrchestratorImpl implements IDestinationOrchestrator {
             isCancelled,
             backupId,
             wrappedOnProgress,
+            onAttempt,
           );
 
         case DestinationType.dropbox:
@@ -144,6 +154,7 @@ class DestinationOrchestratorImpl implements IDestinationOrchestrator {
             isCancelled,
             backupId,
             wrappedOnProgress,
+            onAttempt,
           );
 
         case DestinationType.nextcloud:
@@ -154,6 +165,7 @@ class DestinationOrchestratorImpl implements IDestinationOrchestrator {
             isCancelled,
             backupId,
             wrappedOnProgress,
+            onAttempt,
           );
       }
     } on Object catch (e) {
@@ -175,12 +187,56 @@ class DestinationOrchestratorImpl implements IDestinationOrchestrator {
     bool Function()? isCancelled,
     String? backupId,
     UploadProgressCallback? onProgress,
+    void Function(String id, int attempts, Duration elapsed, bool confirmed)?
+    onDelivery,
   }) async {
     if (destinations.isEmpty) {
       return [];
     }
 
     final maxParallel = _resolveMaxParallelUploads();
+    final fractions = List<double>.filled(destinations.length, 0);
+    var total = 0.0;
+
+    Future<rd.Result<void>> send(int index) async {
+      final destination = destinations[index];
+      final watch = Stopwatch()..start();
+      var attempts = 0;
+      void report(double progress, String label) {
+        final next = progress.clamp(fractions[index], 1.0);
+        total += next - fractions[index];
+        fractions[index] = next;
+        onProgress?.call((total / destinations.length).clamp(0.0, 1.0), label);
+      }
+
+      final result = await uploadToDestination(
+        sourceFilePath: sourceFilePath,
+        destination: destination,
+        isCancelled: isCancelled,
+        backupId: backupId,
+        onAttempt: () {
+          attempts++;
+          onDelivery?.call(destination.id, attempts, watch.elapsed, false);
+          report(0, 'Enviando para ${destination.name} · tentativa $attempts');
+        },
+        onProgress: (value, [step]) {
+          final percent = (value.clamp(0.0, 0.99) * 100).truncate();
+          final label = step != null && step.contains(destination.name)
+              ? step
+              : '${destination.name} · ${step ?? "Enviando"}';
+          report(value.clamp(0.0, 0.99), '$label · $percent%');
+        },
+      );
+      watch.stop();
+      final confirmed = result.isSuccess();
+      onDelivery?.call(destination.id, attempts, watch.elapsed, confirmed);
+      report(
+        confirmed ? 1 : 0,
+        '${destination.name} · ${confirmed ? "confirmado" : "não confirmado"}',
+      );
+      return result;
+    }
+
     final results = List<rd.Result<void>>.filled(
       destinations.length,
       const rd.Success(()),
@@ -197,19 +253,9 @@ class DestinationOrchestratorImpl implements IDestinationOrchestrator {
       final end = i + maxParallel < destinations.length
           ? i + maxParallel
           : destinations.length;
-      final batch = destinations.sublist(i, end);
-
-      final batchFutures = batch.asMap().entries.map(
-        (entry) => uploadToDestination(
-          sourceFilePath: sourceFilePath,
-          destination: entry.value,
-          isCancelled: isCancelled,
-          backupId: backupId,
-          onProgress: onProgress,
-        ),
-      );
-
-      final batchResults = await Future.wait(batchFutures);
+      final batchResults = await Future.wait([
+        for (var j = i; j < end; j++) send(j),
+      ]);
       for (var j = 0; j < batchResults.length; j++) {
         results[i + j] = batchResults[j];
       }
@@ -222,8 +268,10 @@ class DestinationOrchestratorImpl implements IDestinationOrchestrator {
     String sourceFilePath,
     BackupDestination destination,
     Map<String, dynamic> configJson,
+    bool Function()? isCancelled,
     String? backupId,
     UploadProgressCallback? onProgress,
+    void Function()? onAttempt,
   ) async {
     final config = LocalDestinationConfig.fromJson(configJson);
 
@@ -250,6 +298,8 @@ class DestinationOrchestratorImpl implements IDestinationOrchestrator {
       config: config,
       customFileName: _buildCustomFileName(sourceFilePath, backupId),
       onProgress: onProgress,
+      isCancelled: isCancelled,
+      onAttempt: onAttempt,
     );
 
     return uploadResult.fold(
@@ -279,6 +329,7 @@ class DestinationOrchestratorImpl implements IDestinationOrchestrator {
     bool Function()? isCancelled,
     String? backupId,
     UploadProgressCallback? onProgress,
+    void Function()? onAttempt,
   ) async {
     final breaker = _circuitBreakerRegistry.getBreaker(destination.id);
 
@@ -300,6 +351,7 @@ class DestinationOrchestratorImpl implements IDestinationOrchestrator {
         if (isCancelled != null && isCancelled()) {
           return _cancelledFailure();
         }
+        onAttempt?.call();
         return _sendToFtp.call(
           sourceFilePath: sourceFilePath,
           config: config,
@@ -341,6 +393,7 @@ class DestinationOrchestratorImpl implements IDestinationOrchestrator {
     bool Function()? isCancelled,
     String? backupId,
     UploadProgressCallback? onProgress,
+    void Function()? onAttempt,
   ) async {
     final breaker = _circuitBreakerRegistry.getBreaker(destination.id);
 
@@ -352,6 +405,7 @@ class DestinationOrchestratorImpl implements IDestinationOrchestrator {
           return _cancelledFailure();
         }
         return _sendToGoogleDrive.call(
+          onAttempt: onAttempt,
           sourceFilePath: sourceFilePath,
           config: config,
           customFileName: _buildCustomFileName(sourceFilePath, backupId),
@@ -380,6 +434,7 @@ class DestinationOrchestratorImpl implements IDestinationOrchestrator {
     bool Function()? isCancelled,
     String? backupId,
     UploadProgressCallback? onProgress,
+    void Function()? onAttempt,
   ) async {
     final breaker = _circuitBreakerRegistry.getBreaker(destination.id);
 
@@ -391,6 +446,7 @@ class DestinationOrchestratorImpl implements IDestinationOrchestrator {
           return _cancelledFailure();
         }
         return _sendToDropbox.call(
+          onAttempt: onAttempt,
           sourceFilePath: sourceFilePath,
           config: config,
           customFileName: _buildCustomFileName(sourceFilePath, backupId),
@@ -419,6 +475,7 @@ class DestinationOrchestratorImpl implements IDestinationOrchestrator {
     bool Function()? isCancelled,
     String? backupId,
     UploadProgressCallback? onProgress,
+    void Function()? onAttempt,
   ) async {
     final breaker = _circuitBreakerRegistry.getBreaker(destination.id);
 
@@ -430,6 +487,7 @@ class DestinationOrchestratorImpl implements IDestinationOrchestrator {
           return _cancelledFailure();
         }
         return _sendToNextcloud.call(
+          onAttempt: onAttempt,
           sourceFilePath: sourceFilePath,
           config: config,
           customFileName: _buildCustomFileName(sourceFilePath, backupId),

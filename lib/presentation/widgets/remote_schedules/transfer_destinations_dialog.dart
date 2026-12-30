@@ -27,7 +27,10 @@ class _TransferDestinationsDialogState
   @override
   void initState() {
     super.initState();
-    _selectedIds = Set<String>.from(widget.initialSelectedIds);
+    _selectedIds = widget.destinations
+        .where((d) => d.enabled && widget.initialSelectedIds.contains(d.id))
+        .map((d) => d.id)
+        .toSet();
   }
 
   @override
@@ -42,25 +45,31 @@ class _TransferDestinationsDialogState
           children: [
             Text(
               'Ao transferir um backup do agendamento "${widget.scheduleName}", '
-              'enviar também para:',
+              'enviar para os destinos ativos selecionados.',
               style: FluentTheme.of(context).typography.body,
             ),
             const SizedBox(height: AppSpacing.md),
             ...widget.destinations.map(
               (d) => Checkbox(
                 checked: _selectedIds.contains(d.id),
-                onChanged: (value) {
-                  setState(() {
-                    if (value ?? false) {
-                      _selectedIds.add(d.id);
-                    } else {
-                      _selectedIds.remove(d.id);
-                    }
-                  });
-                },
+                onChanged: !d.enabled
+                    ? null
+                    : (value) {
+                        setState(() {
+                          if (value ?? false) {
+                            _selectedIds.add(d.id);
+                          } else {
+                            _selectedIds.remove(d.id);
+                          }
+                        });
+                      },
                 content: Row(
                   children: [
-                    Text(d.name),
+                    Flexible(
+                      child: Text(
+                        d.enabled ? d.name : '${d.name} (desabilitado)',
+                      ),
+                    ),
                     const SizedBox(width: 8),
                     DestinationTypeBadge(type: d.type),
                   ],

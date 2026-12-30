@@ -59,6 +59,7 @@ class DropboxDestinationService implements IDropboxDestinationService {
     String? customFileName,
     int maxRetries = 3,
     UploadProgressCallback? onProgress,
+    void Function()? onAttempt,
     bool Function()? isCancelled,
   }) async {
     final stopwatch = Stopwatch()..start();
@@ -121,6 +122,7 @@ class DropboxDestinationService implements IDropboxDestinationService {
       for (var attempt = 1; attempt <= maxRetries; attempt++) {
         try {
           UploadCancellation.throwIfCancelled(isCancelled);
+          onAttempt?.call();
           committedStagingThisAttempt = false;
           final result = await _authClient.executeWithTokenRefresh(() async {
             final dioResult = await _authClient.getAuthenticatedDio();
@@ -161,6 +163,7 @@ class DropboxDestinationService implements IDropboxDestinationService {
                     dio: dio,
                     sourceFile: sourceFile,
                     filePath: stagingPath,
+                    checkpointPath: filePath + RemoteUploadStaging.suffix,
                     fileSize: fileSize,
                     accountId: accountId,
                     contentHash: localContentHash,
@@ -239,14 +242,17 @@ class DropboxDestinationService implements IDropboxDestinationService {
               );
             }
 
+            UploadCancellation.throwIfCancelled(isCancelled);
             final published = await _publishStagedFile(
+              isCancelled: isCancelled,
               dio: dio,
               stagingPath: stagingPath,
               filePath: filePath,
+              size: fileSize,
+              hash: localContentHash,
             );
             committedStagingThisAttempt = false;
-            if (published['id'] is String) return published;
-            return uploadResult;
+            return published;
           });
 
           stopwatch.stop();
@@ -313,13 +319,16 @@ class DropboxDestinationService implements IDropboxDestinationService {
     required Dio dio,
     required String stagingPath,
     required String filePath,
+    required int size,
+    required String hash,
+    required bool Function()? isCancelled,
   }) async {
-    Future<Map<String, dynamic>> move() async {
+    Future<Map<String, dynamic>> move(String from, String to) async {
       final response = await dio.post<dynamic>(
         '/2/files/move_v2',
         data: {
-          'from_path': stagingPath,
-          'to_path': filePath,
+          'from_path': from,
+          'to_path': to,
           'autorename': false,
         },
       );
@@ -332,15 +341,58 @@ class DropboxDestinationService implements IDropboxDestinationService {
       return <String, dynamic>{};
     }
 
+    Future<Map<String, dynamic>> publish() async {
+      final result = await move(stagingPath, filePath);
+      if (result['id'] is String &&
+          (result['id'] as String).isNotEmpty &&
+          result['size'] == size &&
+          result['content_hash'] == hash) {
+        return result;
+      }
+      final confirmed = await const DropboxUploadRecovery().findCompletedUpload(
+        dio: dio,
+        filePath: filePath,
+        fileSize: size,
+        contentHash: hash,
+      );
+      if (confirmed == null) {
+        throw const DropboxFailure(
+          message: 'Publicação no Dropbox não confirmada.',
+          code: FailureCodes.integrityValidationInconclusive,
+        );
+      }
+      return confirmed;
+    }
+
     try {
-      return await move();
+      return await publish();
     } on DioException catch (error) {
       if (!_isToConflict(error)) rethrow;
-      await dio.post<dynamic>(
-        '/2/files/delete_v2',
-        data: {'path': filePath},
-      );
-      return move();
+      UploadCancellation.throwIfCancelled(isCancelled);
+      // Keep the previous version recoverable until the publish is confirmed.
+      final previous = RemoteUploadStaging.nameFor(filePath);
+      late final Map<String, dynamic> published;
+      try {
+        await move(filePath, previous);
+        UploadCancellation.throwIfCancelled(isCancelled);
+        published = await publish();
+      } on Object {
+        try {
+          // A lost response may mean the new file already exists. Never overwrite it.
+          await move(previous, filePath);
+        } on Object {
+          LoggerService.warning(
+            'Dropbox: restauração não confirmada. Verifique a versão anterior em $previous',
+          );
+        }
+        rethrow;
+      }
+      try {
+        await dio.post<dynamic>('/2/files/delete_v2', data: {'path': previous});
+      } on Object {
+        LoggerService.warning('Dropbox: limpeza da versão anterior pendente.');
+      }
+      return published;
     }
   }
 
@@ -351,7 +403,9 @@ class DropboxDestinationService implements IDropboxDestinationService {
     if (detail is! Map) return false;
     if (detail['.tag'] != 'to') return false;
     final to = detail['to'];
-    return to is Map && to['.tag'] == 'conflict';
+    if (to is! Map || to['.tag'] != 'conflict') return false;
+    final conflict = to['conflict'];
+    return conflict is Map && conflict['.tag'] == 'file';
   }
 
   Future<void> _safeDeleteCommittedFile(String filePath) async {

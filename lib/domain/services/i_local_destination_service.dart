@@ -19,6 +19,8 @@ abstract class ILocalDestinationService {
     required LocalDestinationConfig config,
     String? customFileName,
     UploadProgressCallback? onProgress,
+    bool Function()? isCancelled,
+    void Function()? onAttempt,
   });
 
   Future<rd.Result<bool>> testConnection(LocalDestinationConfig config);

@@ -20,6 +20,7 @@ import 'package:backup_database/domain/entities/backup_history.dart';
 import 'package:backup_database/domain/entities/backup_log.dart';
 import 'package:backup_database/domain/entities/backup_metrics.dart';
 import 'package:backup_database/domain/entities/backup_progress_snapshot.dart';
+import 'package:backup_database/domain/entities/destination_delivery.dart';
 import 'package:backup_database/domain/entities/execution_origin.dart';
 import 'package:backup_database/domain/entities/schedule.dart'
     show DatabaseType, Schedule;
@@ -634,7 +635,7 @@ class SchedulerService
   ) async {
     final schedule = context.schedule;
     final destinations = context.destinations;
-    final backupHistory = context.backupHistory;
+    var backupHistory = context.backupHistory;
     final isRemoteCommand = context.isRemoteCommand;
     final hasDestinations = destinations.isNotEmpty;
 
@@ -677,18 +678,31 @@ class SchedulerService
       // destinations não confirmadas e seguimos o fluxo de erro.
       List<rd.Result<void>> sendResults;
       var uploadTimedOut = false;
+      final reports =
+          <String, ({int attempts, Duration elapsed, bool confirmed})>{};
+      final progress = _createThrottledUploadProgressCallback(
+        destinations.length,
+      );
+      bool stopped() =>
+          uploadTimedOut || _cancelRequestedSchedules.contains(schedule.id);
       try {
         sendResults = await _destinationOrchestrator
             .uploadToAllDestinations(
               sourceFilePath: backupHistory.backupPath,
               destinations: destinations,
-              isCancelled: () =>
-                  uploadTimedOut ||
-                  _cancelRequestedSchedules.contains(schedule.id),
+              isCancelled: stopped,
               backupId: backupIdForPath,
-              onProgress: _createThrottledUploadProgressCallback(
-                destinations.length,
-              ),
+              onProgress: (value, [step]) {
+                if (!stopped()) progress(value, step);
+              },
+              onDelivery: (id, attempts, elapsed, confirmed) {
+                if (uploadTimedOut) return;
+                reports[id] = (
+                  attempts: attempts,
+                  elapsed: elapsed,
+                  confirmed: confirmed,
+                );
+              },
             )
             .timeout(_uploadTimeout);
       } on TimeoutException {
@@ -712,6 +726,39 @@ class SchedulerService
       }
       uploadStopwatch.stop();
       uploadDuration = uploadStopwatch.elapsed;
+      if (hasDestinations) {
+        final deliveries = <DestinationDelivery>[];
+        for (final (index, dest) in destinations.indexed) {
+          final report = reports[dest.id];
+          final confirmed = uploadTimedOut
+              ? report?.confirmed ?? false
+              : sendResults.length == destinations.length &&
+                    sendResults[index].isSuccess();
+          deliveries.add(
+            DestinationDelivery(
+              id: dest.id,
+              name: dest.name,
+              attempts: report?.attempts ?? (confirmed ? 1 : 0),
+              elapsedMs: (report?.elapsed ?? Duration.zero).inMilliseconds,
+              confirmed: confirmed,
+              bytes: backupHistory.fileSize,
+            ),
+          );
+        }
+        final metrics =
+            backupHistory.metrics ??
+            BackupMetrics.forDelivery(
+              backupType: backupHistory.backupType,
+              fileSize: backupHistory.fileSize,
+            );
+        backupHistory = backupHistory.copyWith(
+          metrics: metrics.copyWith(
+            uploadDuration: uploadDuration,
+            deliveries: deliveries,
+          ),
+        );
+        context.backupHistory = backupHistory;
+      }
       _metricsCollector?.recordHistogram(
         ObservabilityMetrics.destinationUploadDurationMs,
         uploadDuration.inMilliseconds.toDouble(),
@@ -1265,6 +1312,7 @@ class SchedulerService
         final pct = (p * 100).toInt();
         final shouldUpdate =
             lastUpdateTime == null ||
+            (stepOverride?.endsWith('confirmado') ?? false) ||
             p >= 0.99 ||
             p <= 0 ||
             now.difference(lastUpdateTime!) >= _progressThrottleInterval ||
@@ -1279,23 +1327,10 @@ class SchedulerService
         if (totalDestinations > 1) {
           step = 'Enviando para $totalDestinations destinos: $step';
         }
-        final hasUploadPrefix =
-            step.contains('Enviando') ||
-            step.contains('Retomando') ||
-            step.contains('Confirmando') ||
-            step.contains('Publicando');
-        final isConfirmed = p >= 1;
-        final isFinalizing = p >= 0.99 && !isConfirmed;
-        final message = isConfirmed && hasUploadPrefix
-            ? '$step concluído ✓'
-            : isFinalizing
-            ? (stepOverride ?? '$step — confirmando no servidor')
-            : hasUploadPrefix
-            ? '$step — $pct%'
-            : '$pct%';
+        final message = '$step · total $pct%';
 
         _progressNotifier.updateProgress(
-          step: step,
+          step: 'Enviando para destino',
           message: message,
           progress: progress,
         );
@@ -1373,7 +1408,7 @@ class SchedulerService
 }
 
 class _ScheduledBackupContext {
-  const _ScheduledBackupContext({
+  _ScheduledBackupContext({
     required this.schedule,
     required this.destinations,
     required this.backupHistory,
@@ -1384,7 +1419,7 @@ class _ScheduledBackupContext {
 
   final Schedule schedule;
   final List<BackupDestination> destinations;
-  final BackupHistory backupHistory;
+  BackupHistory backupHistory;
   final String tempBackupPath;
   final bool isRemoteCommand;
   final String effectiveRunId;

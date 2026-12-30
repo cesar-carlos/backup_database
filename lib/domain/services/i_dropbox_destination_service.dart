@@ -22,6 +22,7 @@ abstract class IDropboxDestinationService {
     String? customFileName,
     int maxRetries = 3,
     UploadProgressCallback? onProgress,
+    void Function()? onAttempt,
     bool Function()? isCancelled,
   });
 

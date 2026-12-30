@@ -17,6 +17,7 @@ class SendFileToDestinationService implements ISendFileToDestinationService {
     required String localFilePath,
     required BackupDestination destination,
     UploadProgressCallback? onProgress,
+    void Function()? onAttempt,
   }) async {
     LoggerService.info(
       'Enviando arquivo para destino: ${destination.name} '
@@ -26,6 +27,7 @@ class SendFileToDestinationService implements ISendFileToDestinationService {
       sourceFilePath: localFilePath,
       destination: destination,
       onProgress: onProgress,
+      onAttempt: onAttempt,
     );
   }
 }

@@ -67,14 +67,25 @@ class GoogleDrivePersistentUpload {
       final id = state['id'] as String;
       if (id.isEmpty) throw StateError('ID Google Drive inválido.');
 
-      Future<drive.File> complete(drive.File result) async {
-        final committedId = result.id;
-        if (committedId != null && committedId.isNotEmpty) {
-          onFileCommitted?.call(committedId);
-        }
+      Future<drive.File> complete(drive.File metadata) async {
+        var result = metadata;
+        if (result.id == id) onFileCommitted?.call(id);
         UploadCancellation.throwIfCancelled(isCancelled);
-        if (result.id != id ||
-            int.tryParse(result.size ?? '') != size ||
+        if (!hasGoogleDriveMetadata(result, id)) {
+          result = await api.files.get(
+            id,
+            $fields: 'id,name,size,md5Checksum',
+          ) as drive.File;
+          UploadCancellation.throwIfCancelled(isCancelled);
+          if (!hasGoogleDriveMetadata(result, id)) {
+            throw const GoogleDriveFailure(
+              message:
+                  'O Google Drive não confirmou o tamanho e o MD5 do arquivo.',
+              code: FailureCodes.integrityValidationInconclusive,
+            );
+          }
+        }
+        if (int.tryParse(result.size ?? '') != size ||
             result.md5Checksum?.toLowerCase() != md5.toLowerCase()) {
           try {
             await api.files.delete(id, supportsAllDrives: true);

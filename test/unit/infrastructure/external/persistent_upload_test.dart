@@ -3,6 +3,7 @@ import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:backup_database/core/errors/failure.dart';
+import 'package:backup_database/core/errors/failure_codes.dart';
 import 'package:backup_database/core/utils/file_hash_utils.dart';
 import 'package:backup_database/domain/services/i_secure_credential_service.dart';
 import 'package:backup_database/infrastructure/external/destinations/google_drive/google_drive_persistent_upload.dart';
@@ -50,6 +51,75 @@ void main() {
     directory: temp,
     credentials: MachineScopeSecureCredentialService(secretsDirectory: temp),
   );
+
+  for (final available in [false, true]) {
+    test(
+      'Drive queries missing checksum without deleting unverified file, available=$available',
+      () async {
+        final source = await File('${temp.path}/data.bak')
+            .writeAsBytes([1, 2, 3, 4]);
+        final hash = await FileHashUtils.computeMd5(source);
+        final requests = <String>[];
+        http.Response json(Object value) => http.Response(
+          jsonEncode(value),
+          200,
+          headers: {'content-type': 'application/json'},
+        );
+        final client = MockClient((request) async {
+          requests.add('${request.method} ${request.url.path}');
+          if (request.method == 'DELETE') return http.Response('', 204);
+          if (request.url.queryParameters.containsKey('q')) {
+            return json({'files': <Object>[]});
+          }
+          if (request.url.path.endsWith('/generateIds')) {
+            return json({
+              'ids': ['test01'],
+            });
+          }
+          if (request.method == 'POST') {
+            return http.Response(
+              '',
+              200,
+              headers: {
+                'location': 'https://www.googleapis.com/upload/drive/v3/files?upload_id=demo',
+              },
+            );
+          }
+          return json({
+            'id': 'test01',
+            'size': '4',
+            if (request.method == 'GET' && available) 'md5Checksum': hash,
+          });
+        });
+        final operation = GoogleDrivePersistentUpload(restart()).upload(
+          client: client,
+          api: drive.DriveApi(client),
+          file: source,
+          accountId: 'test',
+          parentId: 'folder',
+          name: 'data.bak',
+          size: 4,
+          md5: hash,
+        );
+        if (available) {
+          expect((await operation).id, 'test01');
+        } else {
+          await expectLater(
+            operation,
+            throwsA(
+              isA<Failure>().having(
+                (f) => f.code,
+                'code',
+                FailureCodes.integrityValidationInconclusive,
+              ),
+            ),
+          );
+        }
+        expect(requests.last, 'GET /drive/v3/files/test01');
+        expect(requests, isNot(contains(startsWith('DELETE'))));
+      },
+    );
+  }
 
   for (final provider in ['drive', 'dropbox']) {
     for (final value in [null, '', 42]) {

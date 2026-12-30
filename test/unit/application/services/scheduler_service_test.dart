@@ -156,6 +156,10 @@ void main() {
     scheduleRepository = _MockScheduleRepository();
     destinationRepository = _MockDestinationRepository();
     backupHistoryRepository = _MockBackupHistoryRepository();
+    when(() => backupHistoryRepository.update(any())).thenAnswer(
+      (invocation) async =>
+          rd.Success(invocation.positionalArguments.single as BackupHistory),
+    );
     when(
       () => backupHistoryRepository.updateHistoryAndLogIfRunning(
         history: any(named: 'history'),
@@ -591,6 +595,7 @@ void main() {
         );
         verifyNever(
           () => destinationOrchestrator.uploadToAllDestinations(
+            onDelivery: any(named: 'onDelivery'),
             sourceFilePath: any(named: 'sourceFilePath'),
             destinations: any(named: 'destinations'),
             isCancelled: any(named: 'isCancelled'),
@@ -718,6 +723,7 @@ void main() {
           );
           verifyNever(
             () => destinationOrchestrator.uploadToAllDestinations(
+              onDelivery: any(named: 'onDelivery'),
               sourceFilePath: any(named: 'sourceFilePath'),
               destinations: any(named: 'destinations'),
               isCancelled: any(named: 'isCancelled'),
@@ -933,6 +939,7 @@ void main() {
           ).thenAnswer((_) async => const rd.Success(true));
           when(
             () => destinationOrchestrator.uploadToAllDestinations(
+              onDelivery: any(named: 'onDelivery'),
               sourceFilePath: any(named: 'sourceFilePath'),
               destinations: any(named: 'destinations'),
               isCancelled: any(named: 'isCancelled'),
@@ -1063,6 +1070,7 @@ void main() {
       ).thenAnswer((_) async => rd.Success(history));
       when(
         () => destinationOrchestrator.uploadToAllDestinations(
+          onDelivery: any(named: 'onDelivery'),
           sourceFilePath: any(named: 'sourceFilePath'),
           destinations: any(named: 'destinations'),
           isCancelled: any(named: 'isCancelled'),
@@ -1247,6 +1255,7 @@ void main() {
         ).thenAnswer((_) async => const rd.Success(true));
         when(
           () => destinationOrchestrator.uploadToAllDestinations(
+            onDelivery: any(named: 'onDelivery'),
             sourceFilePath: any(named: 'sourceFilePath'),
             destinations: any(named: 'destinations'),
             isCancelled: any(named: 'isCancelled'),
@@ -1284,6 +1293,7 @@ void main() {
         final uploaded =
             verify(
                   () => destinationOrchestrator.uploadToAllDestinations(
+                    onDelivery: any(named: 'onDelivery'),
                     sourceFilePath: any(named: 'sourceFilePath'),
                     destinations: captureAny(named: 'destinations'),
                     isCancelled: any(named: 'isCancelled'),
@@ -1293,6 +1303,13 @@ void main() {
                 ).captured.single
                 as List<BackupDestination>;
         expect(uploaded.map((d) => d.id), ['dest-on']);
+        final recorded =
+            verify(() => backupHistoryRepository.update(captureAny()))
+                    .captured
+                    .single
+                as BackupHistory;
+        expect(recorded.metrics!.deliveries.single.id, 'dest-on');
+        expect(recorded.metrics!.deliveries.single.confirmed, isTrue);
         final cleaned =
             verify(
                   () => cleanupService.cleanOldBackups(

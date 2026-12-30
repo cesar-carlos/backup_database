@@ -2,6 +2,7 @@ import 'package:backup_database/core/l10n/app_locale_string.dart';
 import 'package:backup_database/core/theme/theme.dart';
 import 'package:backup_database/domain/entities/backup_history.dart';
 import 'package:backup_database/domain/entities/backup_type.dart';
+import 'package:backup_database/domain/entities/destination_delivery.dart';
 import 'package:fluent_ui/fluent_ui.dart';
 import 'package:intl/intl.dart';
 
@@ -72,6 +73,33 @@ class RecentBackupsList extends StatelessWidget {
                       ).typography.caption?.copyWith(
                         color: AppPalette.backupWarning,
                       ),
+                ),
+              ],
+              for (final delivery
+                  in backup.metrics?.deliveries ??
+                      const <DestinationDelivery>[]) ...[
+                const SizedBox(height: AppSpacing.xs),
+                Text(
+                  [
+                    delivery.name,
+                    if (delivery.confirmed)
+                      appLocaleString(context, 'Confirmado', 'Confirmed')
+                    else
+                      appLocaleString(
+                        context,
+                        'Não confirmado',
+                        'Unconfirmed',
+                      ),
+                    appLocaleString(
+                      context,
+                      'Tentativas ${delivery.attempts}',
+                      'Attempts ${delivery.attempts}',
+                    ),
+                    '${(delivery.elapsedMs / 1000).toStringAsFixed(2)} s',
+                    if (delivery.mbPerSecond case final speed?)
+                      '${speed.toStringAsFixed(2)} MB/s',
+                  ].join(' · '),
+                  style: FluentTheme.of(context).typography.caption,
                 ),
               ],
               if (_hasSybaseDetails(backup)) ...[

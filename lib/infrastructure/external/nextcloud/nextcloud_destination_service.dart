@@ -44,9 +44,11 @@ class NextcloudDestinationService implements INextcloudDestinationService {
     String? customFileName,
     int maxRetries = 3,
     UploadProgressCallback? onProgress,
+    void Function()? onAttempt,
     bool Function()? isCancelled,
   }) {
     return _uploader.upload(
+      onAttempt: onAttempt,
       sourceFilePath: sourceFilePath,
       config: config,
       customFileName: customFileName,

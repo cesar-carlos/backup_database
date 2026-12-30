@@ -24,6 +24,7 @@ abstract class IDestinationOrchestrator {
     bool Function()? isCancelled,
     String? backupId,
     UploadProgressCallback? onProgress,
+    void Function()? onAttempt,
   });
 
   /// Uploads a backup file to multiple destinations.
@@ -44,5 +45,7 @@ abstract class IDestinationOrchestrator {
     bool Function()? isCancelled,
     String? backupId,
     UploadProgressCallback? onProgress,
+    void Function(String id, int attempts, Duration elapsed, bool confirmed)?
+    onDelivery,
   });
 }

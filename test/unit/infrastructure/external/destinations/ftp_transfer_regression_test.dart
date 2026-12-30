@@ -379,9 +379,11 @@ void main() {
   );
 
   for (final remoteSize in [0, 2, 4]) {
-    for (final valid in [false, true]) {
+    for (final scenario in ['valid', 'corrupt', 'cancel']) {
+      final valid = scenario != 'corrupt';
+      var cancelled = false;
       test(
-        'integrity $valid at offset $remoteSize is checked before publish',
+        'integrity $scenario at offset $remoteSize is checked before publish',
         () async {
           final ftp = _Client();
           final verifier = _Verifier();
@@ -439,6 +441,7 @@ void main() {
               remoteSize > 0,
             );
             verifyNever(() => ftp.rename(any(), any()));
+            cancelled = scenario == 'cancel';
             return FtpIntegrityValidationResult(
               isValid: valid,
               errorMessage: valid ? null : 'corrupt',
@@ -450,6 +453,7 @@ void main() {
                 integrityVerifier: verifier,
               ).upload(
                 sourceFilePath: source.path,
+                isCancelled: () => cancelled,
                 config: const FtpDestinationConfig(
                   host: 'test',
                   username: 'u',
@@ -457,6 +461,14 @@ void main() {
                   remotePath: '/',
                 ),
               );
+          if (scenario == 'cancel') {
+            expect(
+              (result.exceptionOrNull()! as BackupFailure).code,
+              FailureCodes.uploadCancelled,
+            );
+            verifyNever(() => ftp.rename(any(), any()));
+            return;
+          }
           expect(result.isSuccess(), valid);
           verify(() => ftp.disconnect()).called(1);
           if (!valid) {

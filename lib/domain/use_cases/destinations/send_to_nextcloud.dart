@@ -13,6 +13,7 @@ class SendToNextcloud {
     required NextcloudDestinationConfig config,
     String? customFileName,
     UploadProgressCallback? onProgress,
+    void Function()? onAttempt,
     bool Function()? isCancelled,
   }) async {
     final checks = <(String, String)>[
@@ -28,6 +29,7 @@ class SendToNextcloud {
     }
 
     return _service.upload(
+      onAttempt: onAttempt,
       sourceFilePath: sourceFilePath,
       config: config,
       customFileName: customFileName,

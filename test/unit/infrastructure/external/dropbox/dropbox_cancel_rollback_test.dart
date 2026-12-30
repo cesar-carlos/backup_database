@@ -194,107 +194,155 @@ void main() {
     },
   );
 
-  test(
-    'should publish Dropbox upload by moving the staging file onto the final path',
-    () async {
-      final temp = await Directory.systemTemp.createTemp('dropbox_atomic_');
-      addTearDown(() => temp.delete(recursive: true));
-      final source = await File(
-        '${temp.path}/backup.bak',
-      ).writeAsBytes([1, 2, 3, 4]);
-      final hash = await FileHashUtils.computeDropboxContentHash(source);
-      final dio = Dio();
-      addTearDown(() => dio.close(force: true));
-      final moves = <Map<String, dynamic>>[];
-      final commitPaths = <String>[];
-      dio.interceptors.add(
-        InterceptorsWrapper(
-          onRequest: (request, handler) {
-            if (request.path.endsWith('/move_v2')) {
-              final data = Map<String, dynamic>.from(request.data as Map);
-              moves.add(data);
-              handler.resolve(
-                Response<dynamic>(
-                  requestOptions: request,
-                  data: {
-                    'metadata': {
-                      'id': 'id:published',
-                      'size': 4,
-                      'content_hash': hash,
-                    },
-                  },
-                ),
-              );
-              return;
-            }
-            handler.reject(
-              DioException(
-                requestOptions: request,
-                response: Response<dynamic>(
-                  requestOptions: request,
-                  statusCode: 409,
-                  data: {
-                    'error': {
-                      '.tag': 'path',
-                      'path': {'.tag': 'not_found'},
-                    },
-                  },
-                ),
-              ),
-            );
-          },
-        ),
-      );
-      final folders = _Folders();
-      when(
-        () => folders.getOrCreateFolder(any()),
-      ).thenAnswer((_) async => const rd.Success(()));
-      final result =
-          await DropboxDestinationService.withDependencies(
-            _Client(dio),
-            folders,
-            DropboxSimpleUploader(
-              contentClientFactory: (options) {
-                final content = Dio(options);
-                content.interceptors.add(
-                  InterceptorsWrapper(
-                    onRequest: (request, handler) {
-                      final header =
-                          request.headers['Dropbox-API-Arg'] as String;
-                      final args = jsonDecode(header) as Map<String, dynamic>;
-                      commitPaths.add(args['path'] as String);
-                      handler.resolve(
-                        Response<dynamic>(
-                          requestOptions: request,
-                          data: {
-                            'id': 'id:staged',
-                            'size': 4,
-                            'content_hash': hash,
+  for (final mode in ['new', 'replace', 'failed', 'ambiguous']) {
+    final conflict = mode != 'new';
+    test(
+      'publishes staging or rolls back failed replacement, mode=$mode',
+      () async {
+        final temp = await Directory.systemTemp.createTemp('dropbox_atomic_');
+        addTearDown(() => temp.delete(recursive: true));
+        final source = await File(
+          '${temp.path}/backup.bak',
+        ).writeAsBytes([1, 2, 3, 4]);
+        final hash = await FileHashUtils.computeDropboxContentHash(source);
+        final dio = Dio();
+        addTearDown(() => dio.close(force: true));
+        final moves = <Map<String, dynamic>>[];
+        final deletes = <String>[];
+        final commitPaths = <String>[];
+        dio.interceptors.add(
+          InterceptorsWrapper(
+            onRequest: (request, handler) {
+              if (request.path.endsWith('/delete_v2')) {
+                deletes.add((request.data as Map)['path'] as String);
+              }
+              if (request.path.endsWith('/move_v2')) {
+                final data = Map<String, dynamic>.from(request.data as Map);
+                moves.add(data);
+                if (conflict &&
+                    (moves.length == 1 ||
+                        (mode == 'failed' && moves.length == 3))) {
+                  handler.reject(
+                    DioException(
+                      requestOptions: request,
+                      response: Response<dynamic>(
+                        requestOptions: request,
+                        statusCode: moves.length == 1 ? 409 : 503,
+                        data: {
+                          'error': {
+                            '.tag': 'to',
+                            'to': {
+                              '.tag': 'conflict',
+                              'conflict': {'.tag': 'file'},
+                            },
                           },
-                        ),
-                      );
+                        },
+                      ),
+                    ),
+                  );
+                  return;
+                }
+                handler.resolve(
+                  Response<dynamic>(
+                    requestOptions: request,
+                    data: {
+                      'metadata': {
+                        'id': 'id:published',
+                        'size': 4,
+                        if (mode != 'ambiguous') 'content_hash': hash,
+                      },
                     },
                   ),
                 );
-                return content;
-              },
-            ),
-            const DropboxResumableUploader(),
-            _Retention(),
-          ).upload(
-            sourceFilePath: source.path,
-            config: const DropboxDestinationConfig(folderPath: '/backups'),
-            maxRetries: 1,
-          );
-      expect(result.isSuccess(), isTrue);
-      expect(result.getOrNull()!.fileId, 'id:published');
-      expect(commitPaths, hasLength(1));
-      expect(commitPaths.single, endsWith('.uploading'));
-      expect(moves, hasLength(1));
-      expect(moves.single['from_path'], commitPaths.single);
-      expect(moves.single['to_path'], isNot(endsWith('.uploading')));
-      expect(moves.single['to_path'], endsWith('backup.bak'));
-      expect(moves.single['autorename'], isFalse);
-    },
-  );
+                return;
+              }
+              handler.reject(
+                DioException(
+                  requestOptions: request,
+                  response: Response<dynamic>(
+                    requestOptions: request,
+                    statusCode: 409,
+                    data: {
+                      'error': {
+                        '.tag': 'path',
+                        'path': {'.tag': 'not_found'},
+                      },
+                    },
+                  ),
+                ),
+              );
+            },
+          ),
+        );
+        final folders = _Folders();
+        when(
+          () => folders.getOrCreateFolder(any()),
+        ).thenAnswer((_) async => const rd.Success(()));
+        final result =
+            await DropboxDestinationService.withDependencies(
+              _Client(dio),
+              folders,
+              DropboxSimpleUploader(
+                contentClientFactory: (options) {
+                  final content = Dio(options);
+                  content.interceptors.add(
+                    InterceptorsWrapper(
+                      onRequest: (request, handler) {
+                        final header =
+                            request.headers['Dropbox-API-Arg'] as String;
+                        final args = jsonDecode(header) as Map<String, dynamic>;
+                        commitPaths.add(args['path'] as String);
+                        handler.resolve(
+                          Response<dynamic>(
+                            requestOptions: request,
+                            data: {
+                              'id': 'id:staged',
+                              'size': 4,
+                              'content_hash': hash,
+                            },
+                          ),
+                        );
+                      },
+                    ),
+                  );
+                  return content;
+                },
+              ),
+              const DropboxResumableUploader(),
+              _Retention(),
+            ).upload(
+              sourceFilePath: source.path,
+              config: const DropboxDestinationConfig(folderPath: '/backups'),
+              maxRetries: 1,
+            );
+        if (mode == 'replace') {
+          expect(result.isSuccess(), isTrue);
+          expect(moves, hasLength(3));
+          expect(deletes, [moves[1]['to_path']]);
+          expect(deletes.single, isNot(moves.first['to_path']));
+          return;
+        }
+        if (conflict) {
+          expect(result.isError(), isTrue);
+          expect(deletes, isEmpty);
+          expect(moves, hasLength(4));
+          expect(moves[1]['from_path'], moves.first['to_path']);
+          expect(moves[1]['to_path'], isNot(moves.first['from_path']));
+          expect(moves[2], moves.first);
+          expect(moves.last['from_path'], moves[1]['to_path']);
+          expect(moves.last['to_path'], moves.first['to_path']);
+          return;
+        }
+        expect(result.isSuccess(), isTrue);
+        expect(result.getOrNull()!.fileId, 'id:published');
+        expect(commitPaths, hasLength(1));
+        expect(commitPaths.single, endsWith('.uploading'));
+        expect(moves, hasLength(1));
+        expect(moves.single['from_path'], commitPaths.single);
+        expect(moves.single['to_path'], isNot(endsWith('.uploading')));
+        expect(moves.single['to_path'], endsWith('backup.bak'));
+        expect(moves.single['autorename'], isFalse);
+      },
+    );
+  }
 }

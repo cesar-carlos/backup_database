@@ -1509,6 +1509,7 @@ void main() {
         final sendFileService = _MockSendFileToDestinationService();
         when(
           () => sendFileService.sendFile(
+            onAttempt: any(named: 'onAttempt'),
             localFilePath: any(named: 'localFilePath'),
             destination: any(named: 'destination'),
             onProgress: any(named: 'onProgress'),
@@ -1538,6 +1539,7 @@ void main() {
         expect(schedulesProvider.error, isNull);
         verify(
           () => sendFileService.sendFile(
+            onAttempt: any(named: 'onAttempt'),
             localFilePath: any(named: 'localFilePath'),
             destination: destination,
             onProgress: any(named: 'onProgress'),

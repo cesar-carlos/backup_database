@@ -141,6 +141,7 @@ class FtpDestinationService implements IFtpService {
         enableStrongIntegrityValidation: config.enableStrongIntegrityValidation,
         enableReadBackValidation: config.enableReadBackValidation,
       );
+      UploadCancellation.throwIfCancelled(isCancelled);
       if (alreadyUploaded) {
         published = true;
         progress.report(1, 'Enviando para FTP');
@@ -203,6 +204,7 @@ class FtpDestinationService implements IFtpService {
         enableReadBackValidation:
             uploadResult.resumed || config.enableReadBackValidation,
       );
+      UploadCancellation.throwIfCancelled(isCancelled);
       if (!validationResult.isValid) {
         // A missing HASH/SIZE or interrupted read-back is not corruption.
         // Preserve the partial so the same attempt can validate it again.
@@ -220,6 +222,7 @@ class FtpDestinationService implements IFtpService {
       }
 
       progress.report(0.99, 'Publicando arquivo no servidor FTP');
+      UploadCancellation.throwIfCancelled(isCancelled);
       final renamed = await ftp.rename(remotePartName, fileName);
       if (!renamed) {
         throw Exception(

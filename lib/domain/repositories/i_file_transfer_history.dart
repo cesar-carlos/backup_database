@@ -1,4 +1,10 @@
+import 'package:backup_database/domain/entities/destination_delivery.dart';
+
 abstract interface class IFileTransferHistory {
+  Future<List<DestinationDelivery>> confirmedDeliveries({
+    required String runId,
+    required String checksum,
+  });
   Future<List<FileTransferHistoryEntry>> recent({required int limit});
   Future<void> record(
     FileTransferHistoryEntry entry, {
@@ -17,9 +23,13 @@ class FileTransferHistoryEntry {
     required this.sourcePath,
     required this.destinationPath,
     this.completedAt,
+    this.delivery,
+    this.checksum = '',
     this.errorMessage,
   });
 
+  final DestinationDelivery? delivery;
+  final String checksum;
   final String id;
   final String fileName;
   final int fileSize;

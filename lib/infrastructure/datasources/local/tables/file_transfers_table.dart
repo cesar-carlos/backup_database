@@ -13,6 +13,7 @@ class FileTransfersTable extends Table {
   DateTimeColumn get completedAt => dateTime().nullable()();
   TextColumn get sourcePath => text()();
   TextColumn get destinationPath => text()();
+  TextColumn get deliveryJson => text().nullable()();
   TextColumn get checksum => text()();
 
   /// PR-6: rastreabilidade ponta-a-ponta por `runId` de execucao remota.

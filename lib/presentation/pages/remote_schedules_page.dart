@@ -101,6 +101,62 @@ class _RemoteSchedulesPageState extends State<RemoteSchedulesPage> {
       body: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
+          Consumer2<RemoteFileTransferProvider?, RemoteSchedulesProvider>(
+            builder: (context, transfer, schedules, child) {
+              if (transfer == null ||
+                  transfer.pendingDeliveries.isEmpty ||
+                  schedules.isExecuting) {
+                return const SizedBox.shrink();
+              }
+              return ConstrainedBox(
+                constraints: const BoxConstraints(maxHeight: 140),
+                child: ListView(
+                  shrinkWrap: true,
+                  children: [
+                    for (final pending in transfer.pendingDeliveries)
+                      Row(
+                        children: [
+                          Expanded(
+                            child: Text(
+                              transfer.retryProgress ??
+                                  'Entrega pendente · ${pending.path}',
+                              maxLines: 2,
+                              overflow: TextOverflow.ellipsis,
+                            ),
+                          ),
+                          HyperlinkButton(
+                            onPressed: transfer.delivering
+                                ? null
+                                : () async {
+                                    final ok = await transfer.retryDelivery(
+                                      pending,
+                                    );
+                                    if (!context.mounted) return;
+                                    if (ok) {
+                                      await FluentInfoBarFeedback.showSuccess(
+                                        context,
+                                        message: 'Entregas confirmadas.',
+                                      );
+                                    } else {
+                                      await MessageModal.showInfo(
+                                        context,
+                                        title: 'Entrega pendente',
+                                        message:
+                                            transfer.error ??
+                                            transfer.uploadError ??
+                                            'Não foi possível reenviar.',
+                                      );
+                                    }
+                                  },
+                            child: const Text('Reenviar pendentes'),
+                          ),
+                        ],
+                      ),
+                  ],
+                ),
+              );
+            },
+          ),
           Consumer<RemoteSchedulesProvider>(
             builder: (context, provider, _) {
               if (provider.isExecuting &&

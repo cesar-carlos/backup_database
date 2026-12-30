@@ -1,8 +1,13 @@
 import 'dart:io';
+import 'dart:typed_data';
 
 import 'package:backup_database/core/constants/destination_retry_constants.dart';
+import 'package:backup_database/core/errors/failure.dart';
 import 'package:backup_database/core/utils/logger_service.dart';
+import 'package:backup_database/core/utils/upload_cancellation.dart';
 import 'package:backup_database/domain/services/upload_progress_callback.dart';
+import 'package:backup_database/infrastructure/external/destinations/local/local_copy_integrity.dart';
+import 'package:uuid/uuid.dart';
 
 class LocalAtomicCopier {
   const LocalAtomicCopier();
@@ -10,7 +15,10 @@ class LocalAtomicCopier {
   Future<void> copyWithRetry({
     required File sourceFile,
     required String destinationPath,
+    bool enableHashValidation = true,
     UploadProgressCallback? onProgress,
+    bool Function()? isCancelled,
+    void Function()? onAttempt,
   }) async {
     const maxRetries = 3;
     var attempt = 0;
@@ -27,13 +35,22 @@ class LocalAtomicCopier {
           await Future.delayed(Duration(milliseconds: 500 * attempt));
         }
 
+        UploadCancellation.throwIfCancelled(isCancelled);
+        onAttempt?.call();
         await _copy(
+          isCancelled: isCancelled,
+          enableHashValidation: enableHashValidation,
           sourceFile: sourceFile,
           destinationPath: destinationPath,
           onProgress: onProgress,
         );
         return;
+      } on FileSystemFailure {
+        rethrow;
+      } on UploadCancelledException {
+        rethrow;
       } on Object catch (e) {
+        UploadCancellation.throwIfCancelled(isCancelled);
         lastError = e;
         LoggerService.warning(
           'Falha na tentativa $attempt/$maxRetries de copiar arquivo: $e',
@@ -56,43 +73,29 @@ class LocalAtomicCopier {
   Future<void> _copy({
     required File sourceFile,
     required String destinationPath,
+    bool enableHashValidation = true,
     UploadProgressCallback? onProgress,
+    bool Function()? isCancelled,
   }) async {
-    final tempDestinationPath = '$destinationPath.tmp';
+    final tempDestinationPath = '$destinationPath.${const Uuid().v4()}.tmp';
     final tempFile = File(tempDestinationPath);
-    final finalFile = File(destinationPath);
-
-    if (await tempFile.exists()) {
-      try {
-        await tempFile.delete();
-      } on Object catch (e) {
-        LoggerService.warning(
-          'Não foi possível limpar arquivo temporário antigo: $tempDestinationPath',
-          e,
-        );
-      }
-    }
-
-    final sourceSize = await sourceFile.length();
 
     try {
       await sourceFile.copyToWithBugFix(
         tempDestinationPath,
+        isCancelled: isCancelled,
         onProgress: onProgress,
       );
 
-      final tempSize = await tempFile.length();
-      if (tempSize != sourceSize) {
-        throw FileSystemException(
-          'Tamanho do arquivo temporário incorreto. '
-          'Esperado: $sourceSize, Encontrado: $tempSize',
-          tempDestinationPath,
-        );
-      }
-
-      if (await finalFile.exists()) {
-        await finalFile.delete();
-      }
+      UploadCancellation.throwIfCancelled(isCancelled);
+      final failure = await const LocalCopyIntegrity().rejectCorruptCopy(
+        sourceFile: sourceFile,
+        destinationFile: tempFile,
+        enableHashValidation: enableHashValidation,
+      );
+      if (failure != null) throw failure;
+      // A última cópia válida permanece intacta até a substituição no mesmo volume.
+      UploadCancellation.throwIfCancelled(isCancelled);
       await tempFile.rename(destinationPath);
     } on Object catch (e) {
       if (await tempFile.exists()) {
@@ -111,6 +114,7 @@ extension FileCopyWithProgress on File {
   Future<void> copyToWithBugFix(
     String newPath, {
     UploadProgressCallback? onProgress,
+    bool Function()? isCancelled,
   }) async {
     LoggerService.debug(
       '[CopyDebug] Iniciando copyToWithBugFix: $path -> $newPath',
@@ -129,13 +133,14 @@ extension FileCopyWithProgress on File {
       final fileSize = await sourceRaf.length();
       var bytesCopied = 0;
       var loopCount = 0;
+      final buffer = Uint8List(_chunkSize);
 
       while (bytesCopied < fileSize) {
+        UploadCancellation.throwIfCancelled(isCancelled);
         loopCount++;
         final bytesToRead = _chunkSize < (fileSize - bytesCopied)
             ? _chunkSize
             : (fileSize - bytesCopied);
-        final buffer = List<int>.filled(bytesToRead, 0);
 
         final bytesRead = await sourceRaf.readInto(buffer, 0, bytesToRead);
 
@@ -146,13 +151,9 @@ extension FileCopyWithProgress on File {
           );
         }
 
-        if (bytesRead < bytesToRead) {
-          await destRaf.writeFrom(buffer, 0, bytesRead);
-          bytesCopied += bytesRead;
-        } else {
-          await destRaf.writeFrom(buffer);
-          bytesCopied += bytesToRead;
-        }
+        UploadCancellation.throwIfCancelled(isCancelled);
+        await destRaf.writeFrom(buffer, 0, bytesRead);
+        bytesCopied += bytesRead;
 
         if (loopCount % 10 == 0 || bytesCopied == fileSize) {
           LoggerService.debug(
@@ -162,7 +163,7 @@ extension FileCopyWithProgress on File {
 
         if (onProgress != null && fileSize > 0) {
           final progress = bytesCopied / fileSize;
-          onProgress(progress);
+          onProgress(progress * 0.98);
         }
       }
       LoggerService.debug('[CopyDebug] Loop finalizado. Efetuando flush...');

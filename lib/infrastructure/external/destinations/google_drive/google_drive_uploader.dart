@@ -116,6 +116,7 @@ class GoogleDriveUploader {
     String? customFileName,
     int maxRetries = 3,
     UploadProgressCallback? onProgress,
+    void Function()? onAttempt,
     bool Function()? isCancelled,
   }) async {
     final stopwatch = Stopwatch()..start();
@@ -214,6 +215,7 @@ class GoogleDriveUploader {
       for (var attempt = 1; attempt <= maxRetries; attempt++) {
         try {
           UploadCancellation.throwIfCancelled(isCancelled);
+          onAttempt?.call();
           uploadedThisAttemptFileId = null;
           LoggerService.debug('Tentativa $attempt de $maxRetries');
 
@@ -298,20 +300,14 @@ class GoogleDriveUploader {
               ) as drive.File;
             }
             UploadCancellation.throwIfCancelled(isCancelled);
-            if (uploadedFile.id != fileId ||
-                uploadedFile.size == null ||
-                uploadedFile.md5Checksum == null ||
-                uploadedFile.md5Checksum!.isEmpty) {
+            if (!hasGoogleDriveMetadata(uploadedFile, fileId)) {
               uploadedFile = await driveApi.files.get(
                 fileId,
                 $fields: 'id,name,size,md5Checksum',
               ) as drive.File;
             }
             UploadCancellation.throwIfCancelled(isCancelled);
-            if (uploadedFile.id != fileId ||
-                uploadedFile.size == null ||
-                uploadedFile.md5Checksum == null ||
-                uploadedFile.md5Checksum!.isEmpty) {
+            if (!hasGoogleDriveMetadata(uploadedFile, fileId)) {
               throw const GoogleDriveFailure(
                 message: 'Não foi possível confirmar integridade no Google Drive (metadados ausentes).',
                 code: FailureCodes.integrityValidationInconclusive,

@@ -13,6 +13,7 @@ class SendToGoogleDrive {
     required GoogleDriveDestinationConfig config,
     String? customFileName,
     UploadProgressCallback? onProgress,
+    void Function()? onAttempt,
     bool Function()? isCancelled,
   }) async {
     final pathCheck = DestinationUseCase.notEmptyOrFailure(
@@ -30,6 +31,7 @@ class SendToGoogleDrive {
     }
 
     return _service.upload(
+      onAttempt: onAttempt,
       sourceFilePath: sourceFilePath,
       config: config,
       customFileName: customFileName,

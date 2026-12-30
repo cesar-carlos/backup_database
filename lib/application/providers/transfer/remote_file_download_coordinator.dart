@@ -1,14 +1,18 @@
-import 'dart:io' show File;
+import 'dart:convert';
+import 'dart:io' show Directory, File, FileSystemException;
 
 import 'package:backup_database/application/providers/transfer/remote_file_destination_uploader.dart';
 import 'package:backup_database/application/providers/transfer/transfer_retry.dart';
 import 'package:backup_database/core/constants/socket_config.dart';
 import 'package:backup_database/core/errors/failure.dart';
 import 'package:backup_database/core/services/temp_directory_service.dart';
+import 'package:backup_database/core/utils/file_hash_utils.dart';
 import 'package:backup_database/core/utils/logger_service.dart';
 import 'package:backup_database/domain/services/remote_operations.dart';
+import 'package:crypto/crypto.dart';
 import 'package:path/path.dart' as p;
 import 'package:result_dart/result_dart.dart' as rd;
+import 'package:uuid/uuid.dart';
 
 class RemoteFileTransferUiHooks {
   const RemoteFileTransferUiHooks({
@@ -24,6 +28,15 @@ class RemoteFileTransferUiHooks {
   final void Function() notify;
 }
 
+typedef PendingDelivery = ({
+  String scheduleId,
+  String path,
+  String runId,
+  String checksum,
+  String? stagingKey,
+  String? serverKey,
+});
+
 class RemoteFileDownloadCoordinator {
   RemoteFileDownloadCoordinator({
     required this._connectionManager,
@@ -36,6 +49,45 @@ class RemoteFileDownloadCoordinator {
   final TempDirectoryService _tempDirectoryService;
   final RemoteFileDestinationUploader _uploader;
   final RemoteFileTransferUiHooks _ui;
+  final _pending = <String, PendingDelivery>{};
+  List<PendingDelivery> get pending => List.unmodifiable(_pending.values);
+
+  String? get _serverKey {
+    final connection = _connectionManager;
+    if (connection is! IRemoteSession) return null;
+    final session = connection as IRemoteSession;
+    if (session.activeHost == null) return null;
+    return sha256
+        .convert(
+          utf8.encode(jsonEncode([session.activeHost, session.activePort])),
+        )
+        .toString();
+  }
+
+  Future<bool> retry(
+    PendingDelivery item,
+    List<String> ids,
+    TransferProgressCallback? progress,
+  ) async {
+    if (_pending[item.runId] != item) return false;
+    if (_connectionManager.isConnected && _serverKey != item.serverKey) {
+      _ui.endTransfer(
+        error: 'Conecte-se ao servidor de origem para retomar esta entrega.',
+      );
+      _ui.notify();
+      return false;
+    }
+    final source = File(item.path);
+    if (!await source.exists() ||
+        await FileHashUtils.computeSha256(source) != item.checksum) {
+      _ui.endTransfer(
+        error: 'O arquivo pendente mudou ou não foi encontrado. A entrega foi interrompida.',
+      );
+      _ui.notify();
+      return false;
+    }
+    return _deliver(item, ids, progress);
+  }
 
   Future<rd.Result<void>> downloadFile({
     required String filePath,
@@ -90,10 +142,37 @@ class RemoteFileDownloadCoordinator {
       '${linkedIds.isEmpty ? '' : '(${linkedIds.join(', ')})'}',
     );
 
+    final serverKey = _serverKey;
+    final deliveryId = runId != null && runId.isNotEmpty
+        ? runId
+        : const Uuid().v4();
+    final pendingItem = _pending[deliveryId];
+    if (pendingItem != null) {
+      if (pendingItem.scheduleId != scheduleId ||
+          pendingItem.serverKey != serverKey) {
+        return false;
+      }
+      return retry(pendingItem, linkedIds, onTransferProgress);
+    }
     final downloadsDir = await _tempDirectoryService.getDownloadsDirectory();
-    final destDir = downloadsDir.path;
+    final identity = sha256.convert(
+      utf8.encode(
+        jsonEncode([serverKey, scheduleId, deliveryId, relativePath]),
+      ),
+    );
+    final work = await Directory(p.join(downloadsDir.path, identity.toString()))
+        .create();
+    final destDir = work.path;
 
     final baseName = p.basename(relativePath);
+    if (baseName.isEmpty ||
+        baseName == '.' ||
+        baseName == '..' ||
+        baseName.contains(':')) {
+      _ui.endTransfer(error: 'Nome inválido para o arquivo de backup.');
+      _ui.notify();
+      return false;
+    }
     final outputFileName = p.extension(baseName).isEmpty
         ? '$baseName.zip'
         : baseName;
@@ -159,8 +238,53 @@ class RemoteFileDownloadCoordinator {
         'Arquivo baixado verificado: $outputFilePath ($downloadedSize bytes)',
       );
 
-      final stagingKey = stagingDirectoryKey(relativePath) ?? runId;
-      if (stagingKey != null && stagingKey.isNotEmpty) {
+      final item = (
+        scheduleId: scheduleId,
+        path: outputFilePath,
+        runId: deliveryId,
+        serverKey: serverKey,
+        checksum: await FileHashUtils.computeSha256(downloadedFile),
+        stagingKey: stagingDirectoryKey(relativePath) ?? runId,
+      );
+      return _deliver(item, linkedIds, onTransferProgress);
+    }
+    _ui.notify();
+    return false;
+  }
+
+  Future<bool> _deliver(
+    PendingDelivery item,
+    List<String> linkedIds,
+    TransferProgressCallback? onTransferProgress,
+  ) async {
+    final outputFilePath = item.path;
+    final stagingKey = item.stagingKey;
+    _pending[item.runId] = item;
+    if (linkedIds.isEmpty) {
+      _ui.endTransfer(
+        error:
+            'Nenhum destino válido vinculado. Configure os destinos do agendamento. Cópia mantida em $outputFilePath',
+      );
+      _ui.notify();
+      return false;
+    }
+    final uploadHadErrors = await _uploader.uploadToLinked(
+      outputFilePath: outputFilePath,
+      linkedIds: linkedIds,
+      runId: item.runId,
+      checksum: item.checksum,
+      onTransferProgress: onTransferProgress,
+    );
+    if (uploadHadErrors) {
+      _ui.notify();
+      return false;
+    }
+    _pending.remove(item.runId);
+    if (_connectionManager.isConnected &&
+        _serverKey == item.serverKey &&
+        stagingKey != null &&
+        stagingKey.isNotEmpty) {
+      try {
         final remoteCleanup = await _connectionManager.cleanupRemoteStaging(
           runId: stagingKey,
         );
@@ -175,39 +299,19 @@ class RemoteFileDownloadCoordinator {
             );
           },
         );
-      } else {
-        LoggerService.debug(
-          'Caminho relativo sem padrão remote/<chave>/; '
-          'limpeza remota ignorada: $relativePath',
-        );
-      }
-
-      var uploadHadErrors = false;
-      if (linkedIds.isNotEmpty) {
-        uploadHadErrors = await _uploader.uploadToLinked(
-          outputFilePath: outputFilePath,
-          linkedIds: linkedIds,
-          onTransferProgress: onTransferProgress,
-        );
-      } else {
-        LoggerService.debug('Nenhum destino vinculado, pulando upload');
-      }
-
-      if (!uploadHadErrors) {
-        await _safeDeleteTempFile(outputFilePath);
-      } else {
-        LoggerService.info(
-          'Arquivo temporário preservado para retry: $outputFilePath',
-        );
+      } on Object catch (e) {
+        LoggerService.warning('Limpeza remota pendente (${e.runtimeType}).');
       }
     }
 
-    LoggerService.info(
-      'Transferência finalizada: ${success ? 'SUCESSO' : 'FALHA'}',
-    );
-
+    await _safeDeleteTempFile(outputFilePath);
+    try {
+      await File(outputFilePath).parent.delete();
+    } on FileSystemException {
+      // A partial download or resume metadata can still be present.
+    }
     _ui.notify();
-    return success;
+    return true;
   }
 
   Future<void> _safeDeleteTempFile(String path) async {

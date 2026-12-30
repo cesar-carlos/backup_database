@@ -352,6 +352,8 @@ void main() {
 
       when(
         () => localDestinationService.upload(
+          onAttempt: any(named: 'onAttempt'),
+          isCancelled: any(named: 'isCancelled'),
           sourceFilePath: any(named: 'sourceFilePath'),
           config: any(named: 'config'),
           customFileName: any(named: 'customFileName'),
@@ -362,6 +364,12 @@ void main() {
           final config =
               invocation.namedArguments[const Symbol('config')]
                   as LocalDestinationConfig;
+          (invocation.namedArguments[#onAttempt] as void Function())();
+          final progress =
+              invocation.namedArguments[#onProgress]
+                  as void Function(double, [String?]);
+          progress(1);
+          progress(0.2);
           return rd.Success(
             LocalUploadResult(
               destinationPath: config.path,
@@ -372,16 +380,27 @@ void main() {
         },
       );
 
+      final fractions = <double>[];
+      final deliveries = <String, int>{};
       final results = await orchestrator.uploadToAllDestinations(
         sourceFilePath: '/tmp/backup.bak',
         destinations: [localDest, localDest2],
+        onProgress: (value, [step]) => fractions.add(value),
+        onDelivery: (id, attempts, elapsed, confirmed) {
+          if (confirmed) deliveries[id] = attempts;
+        },
       );
+      expect(fractions, orderedEquals(fractions.toList()..sort()));
+      expect(fractions.last, closeTo(1, 0.00001));
+      expect(deliveries, {localDest.id: 1, localDest2.id: 1});
 
       expect(results.length, 2);
       expect(results[0].isSuccess(), isTrue);
       expect(results[1].isSuccess(), isTrue);
       verify(
         () => localDestinationService.upload(
+          onAttempt: any(named: 'onAttempt'),
+          isCancelled: any(named: 'isCancelled'),
           sourceFilePath: any(named: 'sourceFilePath'),
           config: any(named: 'config'),
           customFileName: any(named: 'customFileName'),
@@ -395,6 +414,8 @@ void main() {
       () async {
         when(
           () => localDestinationService.upload(
+            onAttempt: any(named: 'onAttempt'),
+            isCancelled: any(named: 'isCancelled'),
             sourceFilePath: any(named: 'sourceFilePath'),
             config: any(named: 'config'),
             customFileName: any(named: 'customFileName'),

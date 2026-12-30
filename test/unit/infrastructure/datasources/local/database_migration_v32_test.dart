@@ -42,11 +42,10 @@ void main() {
           final versionRow = await dbMigrated
               .customSelect('PRAGMA user_version')
               .getSingle();
-          // PR-6 (v34 + v35) introduziu 3 colunas novas + audit table;
-          // v36 adicionou `licenses_table.not_before` (audit licensing
-          // 2026-05-28). Atualize aqui sempre que `schemaVersion`
-          // mudar em `database.dart`.
-          expect(versionRow.read<int>('user_version'), 36);
+          expect(
+            versionRow.read<int>('user_version'),
+            dbMigrated.schemaVersion,
+          );
 
           final tableRows = await dbMigrated
               .customSelect(

@@ -1,4 +1,3 @@
-import 'dart:async';
 import 'dart:convert';
 
 import 'package:backup_database/application/providers/transfer/remote_file_destination_uploader.dart';
@@ -35,6 +34,7 @@ class RemoteFileTransferProvider extends ChangeNotifier {
       destinationRepository: _destinationRepository,
       sendFileToDestinationService: _sendFileToDestinationService,
       notifyListeners: notifyListeners,
+      history: _history,
       setUploading: (isUploading) => _isUploadingToRemotes = isUploading,
       setUploadError: (error) => _uploadError = error,
     );
@@ -45,6 +45,7 @@ class RemoteFileTransferProvider extends ChangeNotifier {
       ui: RemoteFileTransferUiHooks(
         beginTransfer: () {
           _isTransferring = true;
+          _uploadError = null;
           _error = null;
           _transferCurrentChunk = null;
           _transferTotalChunks = null;
@@ -169,7 +170,11 @@ class RemoteFileTransferProvider extends ChangeNotifier {
       final map = jsonDecode(json) as Map<String, dynamic>;
       final list = map[scheduleId];
       if (list == null) return [];
-      return (list as List<dynamic>).cast<String>();
+      if (list is! List ||
+          list.any((id) => id is! String || id.trim().isEmpty)) {
+        return [];
+      }
+      return list.cast<String>().toSet().toList();
     } on Object catch (_) {
       return [];
     }
@@ -240,6 +245,7 @@ class RemoteFileTransferProvider extends ChangeNotifier {
   }
 
   Future<bool> requestFile() async {
+    if (delivering) return false;
     final selected = _selectedFile;
     if (selected == null || _outputPath.trim().isEmpty) {
       _error = 'Selecione um arquivo e o destino';
@@ -311,7 +317,6 @@ class RemoteFileTransferProvider extends ChangeNotifier {
           st,
         );
       }
-      unawaited(loadTransferHistory());
     }
 
     if (success && _selectedDestinationIds.isNotEmpty) {
@@ -319,10 +324,61 @@ class RemoteFileTransferProvider extends ChangeNotifier {
         localFilePath: outputFilePath,
         destinationIds: _selectedDestinationIds,
       );
+      if (_uploadError != null) {
+        await _refreshHistory();
+        return false;
+      }
     }
 
+    await _refreshHistory();
     notifyListeners();
     return success;
+  }
+
+  Future<void> _refreshHistory() async {
+    try {
+      await loadTransferHistory();
+    } on Object catch (e) {
+      LoggerService.warning(
+        'Falha ao atualizar o histórico de transferência (${e.runtimeType}).',
+      );
+    }
+  }
+
+  bool _delivering = false;
+  bool get delivering =>
+      _delivering || _isTransferring || _isUploadingToRemotes;
+  List<PendingDelivery> get pendingDeliveries => _download.pending;
+  String? _retryProgress;
+  String? get retryProgress => _retryProgress;
+
+  Future<bool> retryDelivery(PendingDelivery item) => _guardDelivery(() async {
+    final ids = await getLinkedDestinationIds(item.scheduleId);
+    return _download.retry(item, ids, (step, message, progress) {
+      _retryProgress = '$step · $message';
+      notifyListeners();
+    });
+  });
+
+  Future<bool> _guardDelivery(Future<bool> Function() action) async {
+    if (delivering) return false;
+    _delivering = true;
+    _error = null;
+    _uploadError = null;
+    notifyListeners();
+    try {
+      return await action();
+    } on Object catch (e) {
+      _error =
+          'Erro ao concluir a entrega (${e.runtimeType}). Verifique o arquivo e os destinos.';
+      return false;
+    } finally {
+      await _refreshHistory();
+      _delivering = false;
+      _isTransferring = false;
+      _retryProgress = null;
+      notifyListeners();
+    }
   }
 
   Future<bool> transferCompletedBackupToClient(
@@ -330,7 +386,7 @@ class RemoteFileTransferProvider extends ChangeNotifier {
     String relativePath, {
     String? runId,
     TransferProgressCallback? onTransferProgress,
-  }) async {
+  }) => _guardDelivery(() async {
     final linkedIds = await getLinkedDestinationIds(scheduleId);
     return _download.transferCompletedBackupToClient(
       scheduleId: scheduleId,
@@ -340,5 +396,5 @@ class RemoteFileTransferProvider extends ChangeNotifier {
       stagingDirectoryKey: _remoteStagingDirectoryKey,
       onTransferProgress: onTransferProgress,
     );
-  }
+  });
 }

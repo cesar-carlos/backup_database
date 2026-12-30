@@ -142,78 +142,97 @@ void main() {
     },
   );
 
-  test(
-    'should PUT to a staging name and MOVE onto the final path',
-    () async {
-      final dir = await Directory.systemTemp.createTemp('nextcloud-atomic-');
-      addTearDown(() => dir.delete(recursive: true));
-      final file = await File('${dir.path}/backup.bak').writeAsBytes([1, 2, 3]);
-      EncryptionService.initializeWithDeviceKey('test-nextcloud-atomic');
-      addTearDown(EncryptionService.resetToLegacy);
-      final config = NextcloudDestinationConfig(
-        serverUrl: 'https://example.test',
-        username: 'user',
-        appPassword: EncryptionService.encrypt('password'),
-      );
-      final dio = Dio();
-      final methods = <String>[];
-      final paths = <String>[];
-      String? destination;
-      dio.interceptors.add(
-        InterceptorsWrapper(
-          onRequest: (options, handler) {
-            methods.add(options.method);
-            paths.add(options.uri.path);
-            destination =
-                options.headers['Destination'] as String? ??
-                options.headers['destination'] as String?;
-            handler.resolve(
-              Response(requestOptions: options, statusCode: 201),
+  for (final cancel in [true, false]) {
+    test(
+      'publish staging only after confirmation, cancelled=$cancel',
+      () async {
+        final dir = await Directory.systemTemp.createTemp('nextcloud-atomic-');
+        addTearDown(() => dir.delete(recursive: true));
+        final file = await File('${dir.path}/backup.bak')
+            .writeAsBytes([1, 2, 3]);
+        EncryptionService.initializeWithDeviceKey('test-nextcloud-atomic');
+        addTearDown(EncryptionService.resetToLegacy);
+        final config = NextcloudDestinationConfig(
+          serverUrl: 'https://example.test',
+          username: 'user',
+          appPassword: EncryptionService.encrypt('password'),
+        );
+        final dio = Dio();
+        var stopped = false;
+        final methods = <String>[];
+        final paths = <String>[];
+        String? destination;
+        dio.interceptors.add(
+          InterceptorsWrapper(
+            onRequest: (options, handler) {
+              methods.add(options.method);
+              paths.add(options.uri.path);
+              destination =
+                  options.headers['Destination'] as String? ??
+                  options.headers['destination'] as String?;
+              handler.resolve(
+                Response(requestOptions: options, statusCode: 201),
+              );
+            },
+          ),
+        );
+        final http = _Http();
+        when(() => http.create(config: config, password: 'password'))
+            .thenReturn(dio);
+        final folders = _Folders();
+        when(
+          () => folders.ensureFolderExists(
+            dio: dio,
+            config: config,
+            path: any(named: 'path'),
+          ),
+        ).thenAnswer((_) async {});
+        final integrity = _Integrity();
+        when(
+          () => integrity.validateUploadedFile(
+            dio: dio,
+            uploadUrl: any(named: 'uploadUrl'),
+            fileSize: 3,
+            localSha256: any(named: 'localSha256'),
+            enableStrongIntegrityValidation: false,
+            enableReadBackValidation: false,
+          ),
+        ).thenAnswer((invocation) async {
+          expect(invocation.namedArguments[#localSha256], isEmpty);
+          stopped = cancel;
+          return const Success(unit);
+        });
+        final result =
+            await NextcloudUploader(
+              http,
+              folders,
+              integrity,
+            ).upload(
+              sourceFilePath: file.path,
+              config: config,
+              maxRetries: 1,
+              isCancelled: () => stopped,
             );
-          },
-        ),
-      );
-      final http = _Http();
-      when(() => http.create(config: config, password: 'password'))
-          .thenReturn(dio);
-      final folders = _Folders();
-      when(
-        () => folders.ensureFolderExists(
-          dio: dio,
-          config: config,
-          path: any(named: 'path'),
-        ),
-      ).thenAnswer((_) async {});
-      final integrity = _Integrity();
-      when(
-        () => integrity.validateUploadedFile(
-          dio: dio,
-          uploadUrl: any(named: 'uploadUrl'),
-          fileSize: 3,
-          localSha256: any(named: 'localSha256'),
-          enableStrongIntegrityValidation: false,
-          enableReadBackValidation: false,
-        ),
-      ).thenAnswer((_) async => const Success(unit));
-      final result = await NextcloudUploader(
-        http,
-        folders,
-        integrity,
-      ).upload(sourceFilePath: file.path, config: config, maxRetries: 1);
-      expect(result.isSuccess(), isTrue);
-      expect(methods, containsAll(['PUT', 'MOVE']));
-      expect(
-        paths.where((path) => path.endsWith(RemoteUploadStaging.suffix)),
-        isNotEmpty,
-      );
-      expect(destination, isNotNull);
-      expect(destination, isNot(contains(RemoteUploadStaging.suffix)));
-      expect(destination, contains('backup.bak'));
-      expect(result.getOrNull()!.remotePath, isNot(contains('.uploading')));
-      await expectLater(
-        dio.get('https://example.test'),
-        throwsA(isA<DioException>()),
-      );
-    },
-  );
+        if (cancel) {
+          expect(result.isError(), isTrue);
+          expect(methods, ['PUT', 'DELETE']);
+          return;
+        }
+        expect(result.isSuccess(), isTrue);
+        expect(methods, containsAll(['PUT', 'MOVE']));
+        expect(
+          paths.where((path) => path.endsWith(RemoteUploadStaging.suffix)),
+          isNotEmpty,
+        );
+        expect(destination, isNotNull);
+        expect(destination, isNot(contains(RemoteUploadStaging.suffix)));
+        expect(destination, contains('backup.bak'));
+        expect(result.getOrNull()!.remotePath, isNot(contains('.uploading')));
+        await expectLater(
+          dio.get('https://example.test'),
+          throwsA(isA<DioException>()),
+        );
+      },
+    );
+  }
 }

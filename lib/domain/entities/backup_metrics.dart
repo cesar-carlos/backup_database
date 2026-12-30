@@ -1,5 +1,7 @@
 import 'dart:convert';
 
+import 'package:backup_database/domain/entities/destination_delivery.dart';
+
 class BackupMetrics {
   const BackupMetrics({
     required this.totalDuration,
@@ -14,8 +16,29 @@ class BackupMetrics {
     this.cleanupDuration = Duration.zero,
     this.preserveOriginal = false,
     this.sybaseOptions,
+    this.deliveries = const [],
   });
 
+  factory BackupMetrics.forDelivery({
+    required String backupType,
+    required int fileSize,
+  }) => BackupMetrics(
+    totalDuration: Duration.zero,
+    backupDuration: Duration.zero,
+    verifyDuration: Duration.zero,
+    backupSizeBytes: fileSize,
+    backupSpeedMbPerSec: 0,
+    backupType: backupType,
+    flags: const BackupFlags(
+      compression: false,
+      verifyPolicy: 'none',
+      stripingCount: 1,
+      withChecksum: false,
+      stopOnError: true,
+    ),
+  );
+
+  final List<DestinationDelivery> deliveries;
   final Duration totalDuration;
   final Duration backupDuration;
   final Duration verifyDuration;
@@ -32,6 +55,7 @@ class BackupMetrics {
   final Map<String, dynamic>? sybaseOptions;
 
   BackupMetrics copyWith({
+    List<DestinationDelivery>? deliveries,
     Duration? totalDuration,
     Duration? backupDuration,
     Duration? verifyDuration,
@@ -46,6 +70,7 @@ class BackupMetrics {
     Map<String, dynamic>? sybaseOptions,
   }) {
     return BackupMetrics(
+      deliveries: deliveries ?? this.deliveries,
       totalDuration: totalDuration ?? this.totalDuration,
       backupDuration: backupDuration ?? this.backupDuration,
       verifyDuration: verifyDuration ?? this.verifyDuration,
@@ -62,6 +87,8 @@ class BackupMetrics {
   }
 
   Map<String, dynamic> toJson() => {
+    if (deliveries.isNotEmpty)
+      'deliveries': deliveries.map((d) => d.toJson()).toList(),
     'totalDurationMs': totalDuration.inMilliseconds,
     'backupDurationMs': backupDuration.inMilliseconds,
     'verifyDurationMs': verifyDuration.inMilliseconds,
@@ -128,6 +155,7 @@ class BackupMetrics {
           : null;
 
       return BackupMetrics(
+        deliveries: DestinationDelivery.parseList(map['deliveries']),
         totalDuration: Duration(milliseconds: totalMs),
         backupDuration: Duration(milliseconds: backupMs),
         verifyDuration: Duration(milliseconds: verifyMs),

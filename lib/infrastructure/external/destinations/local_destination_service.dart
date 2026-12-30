@@ -5,12 +5,12 @@ import 'package:backup_database/core/utils/backup_artifact_utils.dart';
 import 'package:backup_database/core/utils/directory_permission_check.dart';
 import 'package:backup_database/core/utils/logger_service.dart';
 import 'package:backup_database/core/utils/retention_cutoff.dart';
+import 'package:backup_database/core/utils/upload_cancellation.dart';
 import 'package:backup_database/domain/entities/backup_destination.dart';
 import 'package:backup_database/domain/services/i_local_destination_service.dart';
 import 'package:backup_database/domain/services/upload_progress_callback.dart';
 import 'package:backup_database/infrastructure/external/destinations/local/local_atomic_copier.dart';
 import 'package:backup_database/infrastructure/external/destinations/local/local_backup_retention.dart';
-import 'package:backup_database/infrastructure/external/destinations/local/local_copy_integrity.dart';
 import 'package:backup_database/infrastructure/external/destinations/local/local_destination_errors.dart';
 import 'package:backup_database/infrastructure/external/destinations/local/local_destination_path_lock.dart';
 import 'package:backup_database/infrastructure/external/destinations/local/local_source_validator.dart';
@@ -20,7 +20,6 @@ import 'package:result_dart/result_dart.dart' as rd;
 class LocalDestinationService implements ILocalDestinationService {
   final LocalDestinationPathLock _pathLock = LocalDestinationPathLock();
   final LocalAtomicCopier _atomicCopier = const LocalAtomicCopier();
-  final LocalCopyIntegrity _copyIntegrity = const LocalCopyIntegrity();
   final LocalSourceValidator _sourceValidator = const LocalSourceValidator();
   final LocalBackupRetention _retention = LocalBackupRetention();
 
@@ -30,6 +29,8 @@ class LocalDestinationService implements ILocalDestinationService {
     required LocalDestinationConfig config,
     String? customFileName,
     UploadProgressCallback? onProgress,
+    bool Function()? isCancelled,
+    void Function()? onAttempt,
   }) {
     // Mantém o upload e o cleanup mutuamente exclusivos por destino
     // (mesmo `config.path`). Sem o lock, `cleanOldBackups` poderia
@@ -39,6 +40,8 @@ class LocalDestinationService implements ILocalDestinationService {
         sourceFilePath: sourceFilePath,
         config: config,
         customFileName: customFileName,
+        isCancelled: isCancelled,
+        onAttempt: onAttempt,
         onProgress: onProgress,
       );
     });
@@ -49,10 +52,13 @@ class LocalDestinationService implements ILocalDestinationService {
     required LocalDestinationConfig config,
     String? customFileName,
     UploadProgressCallback? onProgress,
+    bool Function()? isCancelled,
+    void Function()? onAttempt,
   }) async {
     final stopwatch = Stopwatch()..start();
 
     try {
+      UploadCancellation.throwIfCancelled(isCancelled);
       LoggerService.info('Copiando para destino local: ${config.path}');
 
       final missingSource = await BackupArtifactUtils.missingSourceFileFailure(
@@ -170,6 +176,9 @@ class LocalDestinationService implements ILocalDestinationService {
         await _atomicCopier.copyWithRetry(
           sourceFile: sourceFile,
           destinationPath: destinationPath,
+          enableHashValidation: config.enableHashValidation,
+          isCancelled: isCancelled,
+          onAttempt: onAttempt,
           onProgress: onProgress,
         );
 
@@ -182,15 +191,6 @@ class LocalDestinationService implements ILocalDestinationService {
             destinationPath,
             'Arquivo de destino não encontrado após cópia atômica',
           );
-        }
-
-        final integrityFailure = await _copyIntegrity.rejectCorruptCopy(
-          sourceFile: sourceFile,
-          destinationFile: destinationFile,
-          enableHashValidation: config.enableHashValidation,
-        );
-        if (integrityFailure != null) {
-          return rd.Failure(integrityFailure);
         }
 
         final copiedSize = await destinationFile.length();
@@ -221,6 +221,10 @@ class LocalDestinationService implements ILocalDestinationService {
           ),
         );
       }
+    } on UploadCancelledException {
+      return UploadCancellation.cancelledResult();
+    } on FileSystemFailure catch (failure) {
+      return rd.Failure(failure);
     } on Object catch (e, stackTrace) {
       stopwatch.stop();
       LoggerService.error('Erro ao copiar para destino local', e, stackTrace);

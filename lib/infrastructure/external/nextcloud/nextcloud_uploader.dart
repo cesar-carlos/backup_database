@@ -15,6 +15,7 @@ import 'package:backup_database/core/utils/upload_cancellation.dart';
 import 'package:backup_database/domain/entities/backup_destination.dart';
 import 'package:backup_database/domain/services/i_nextcloud_destination_service.dart';
 import 'package:backup_database/domain/services/upload_progress_callback.dart';
+import 'package:backup_database/infrastructure/external/dio_upload_cancellation.dart';
 import 'package:backup_database/infrastructure/external/nextcloud/nextcloud_errors.dart';
 import 'package:backup_database/infrastructure/external/nextcloud/nextcloud_folder_ops.dart';
 import 'package:backup_database/infrastructure/external/nextcloud/nextcloud_http_client.dart';
@@ -37,9 +38,11 @@ class NextcloudUploader {
     String? customFileName,
     int maxRetries = 3,
     UploadProgressCallback? onProgress,
+    void Function()? onAttempt,
     bool Function()? isCancelled,
   }) async {
     final stopwatch = Stopwatch()..start();
+    final cancellation = DioUploadCancellation(isCancelled);
     Dio? activeDio;
     Uri? uploadUrl;
 
@@ -71,7 +74,11 @@ class NextcloudUploader {
 
       final fileName = customFileName ?? p.basename(sourceFilePath);
       final fileSize = await sourceFile.length();
-      final localSha256 = await FileHashUtils.computeSha256(sourceFile);
+      final localSha256 =
+          config.enableStrongIntegrityValidation &&
+              config.enableReadBackValidation
+          ? await FileHashUtils.computeSha256(sourceFile)
+          : '';
       UploadCancellation.throwIfCancelled(isCancelled);
       final remoteFilePath = NextcloudWebdavUtils.joinRemote(
         dateFolderPath,
@@ -93,6 +100,7 @@ class NextcloudUploader {
       Exception? lastError;
       for (var attempt = 1; attempt <= maxRetries; attempt++) {
         UploadCancellation.throwIfCancelled(isCancelled);
+        onAttempt?.call();
         try {
           await _folderOps.ensureFolderExists(
             dio: dio,
@@ -125,6 +133,7 @@ class NextcloudUploader {
 
           final response = await dio.putUri(
             resolvedStagingUrl,
+            cancelToken: cancellation.token,
             data: uploadStream,
             onSendProgress: onProgress != null
                 ? (sent, total) {
@@ -144,6 +153,7 @@ class NextcloudUploader {
           if (response.statusCode != null &&
               response.statusCode! >= 200 &&
               response.statusCode! < 300) {
+            UploadCancellation.throwIfCancelled(isCancelled);
             final integrityResult = await _integrity.validateUploadedFile(
               dio: dio,
               uploadUrl: resolvedStagingUrl,
@@ -153,6 +163,7 @@ class NextcloudUploader {
                   config.enableStrongIntegrityValidation,
               enableReadBackValidation: config.enableReadBackValidation,
             );
+            UploadCancellation.throwIfCancelled(isCancelled);
             if (integrityResult.isError()) {
               final failure = integrityResult.exceptionOrNull()!;
               if (failure is NextcloudFailure &&
@@ -201,7 +212,8 @@ class NextcloudUploader {
           // single-subscription chega aqui embrulhado em
           // `DioException` — propaga a sentinel pra fora via
           // `UploadCancellation.isCancellation`.
-          if (UploadCancellation.isCancellation(e)) {
+          if (UploadCancellation.isCancellation(e) ||
+              (isCancelled?.call() ?? false)) {
             stopwatch.stop();
             LoggerService.info('Upload Nextcloud cancelado pelo usuário');
             await _safeDeleteRemote(
@@ -211,12 +223,19 @@ class NextcloudUploader {
             );
             return UploadCancellation.cancelledResult();
           }
+          if (e is NextcloudFailure &&
+              e.code == FailureCodes.integrityValidationFailed) {
+            return rd.Failure(e);
+          }
           lastError = e is Exception ? e : Exception(e.toString());
           LoggerService.warning(
             'Nextcloud: tentativa $attempt falhou: $e',
           );
           if (attempt < maxRetries) {
-            await Future.delayed(const Duration(seconds: 5));
+            await Future.any([
+              Future<void>.delayed(const Duration(seconds: 5)),
+              cancellation.token.whenCancel,
+            ]);
           }
         }
       }
@@ -252,6 +271,7 @@ class NextcloudUploader {
         ),
       );
     } finally {
+      cancellation.dispose();
       activeDio?.close(force: true);
     }
   }

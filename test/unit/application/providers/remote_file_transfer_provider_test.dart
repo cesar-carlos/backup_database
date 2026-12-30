@@ -2,12 +2,15 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:backup_database/application/providers/remote_file_transfer_provider.dart';
+import 'package:backup_database/core/errors/failure.dart';
 import 'package:backup_database/domain/entities/backup_destination.dart';
 import 'package:backup_database/domain/repositories/i_backup_destination_repository.dart';
 import 'package:backup_database/domain/repositories/i_machine_settings_repository.dart';
 import 'package:backup_database/domain/services/i_send_file_to_destination_service.dart';
+import 'package:backup_database/infrastructure/datasources/local/database.dart';
 import 'package:backup_database/infrastructure/protocol/diagnostics_messages.dart';
 import 'package:backup_database/infrastructure/socket/client/connection_manager.dart';
+import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:mocktail/mocktail.dart';
 import 'package:result_dart/result_dart.dart' as rd;
@@ -107,6 +110,7 @@ void main() {
 
         when(
           () => sendFileService.sendFile(
+            onAttempt: any(named: 'onAttempt'),
             localFilePath: any(named: 'localFilePath'),
             destination: any(named: 'destination'),
             onProgress: any(named: 'onProgress'),
@@ -136,6 +140,7 @@ void main() {
         expect(ok, isTrue);
         verify(
           () => sendFileService.sendFile(
+            onAttempt: any(named: 'onAttempt'),
             localFilePath: any(named: 'localFilePath'),
             destination: destination,
             onProgress: any(named: 'onProgress'),
@@ -156,9 +161,29 @@ void main() {
             'remote/sch-transfer-1_folder-uuid-111111111111111111111111111111/backup.bak';
         const wrongRunId = 'sch-transfer-1_run-uuid-000000000000000000000001';
 
+        when(machineSettings.getScheduleTransferDestinationsJson).thenAnswer(
+          (_) async => jsonEncode({
+            scheduleId: [destId],
+          }),
+        );
+        when(() => destinationRepository.getById(destId)).thenAnswer(
+          (_) async => rd.Success(
+            BackupDestination(
+              id: destId,
+              name: 'Active',
+              type: DestinationType.local,
+              config: '{}',
+            ),
+          ),
+        );
         when(
-          () => machineSettings.getScheduleTransferDestinationsJson(),
-        ).thenAnswer((_) async => null);
+          () => sendFileService.sendFile(
+            onAttempt: any(named: 'onAttempt'),
+            localFilePath: any(named: 'localFilePath'),
+            destination: any(named: 'destination'),
+            onProgress: any(named: 'onProgress'),
+          ),
+        ).thenAnswer((_) async => const rd.Success(()));
 
         when(
           () => connectionManager.requestFile(
@@ -192,38 +217,179 @@ void main() {
       },
     );
 
-    test('should skip upload when no linked destinations', () async {
-      when(
-        () => machineSettings.getScheduleTransferDestinationsJson(),
-      ).thenAnswer((_) async => null);
+    test(
+      'disabled destination is blocked and retry only sends unconfirmed copies',
+      () async {
+        final db = AppDatabase.forTesting(NativeDatabase.memory());
+        addTearDown(db.close);
+        provider = RemoteFileTransferProvider(
+          connectionManager,
+          destinationRepository,
+          sendFileService,
+          tempDirectory,
+          machineSettings,
+          history: db.fileTransferDao,
+        );
+        const run = 'run-example';
+        final first = BackupDestination(
+          id: 'first',
+          name: 'First',
+          type: DestinationType.local,
+          config: '{}',
+        );
+        var second = BackupDestination(
+          id: 'second',
+          name: 'Second',
+          type: DestinationType.local,
+          config: '{}',
+          enabled: false,
+        );
+        when(machineSettings.getScheduleTransferDestinationsJson).thenAnswer(
+          (_) async => jsonEncode({
+            scheduleId: ['first', 'second', 'first'],
+          }),
+        );
+        when(() => destinationRepository.getById('first'))
+            .thenAnswer((_) async => rd.Success(first));
+        when(() => destinationRepository.getById('second'))
+            .thenAnswer((_) async => rd.Success(second));
+        late File local;
+        when(
+          () => connectionManager.requestFile(
+            filePath: any(named: 'filePath'),
+            outputPath: any(named: 'outputPath'),
+            scheduleId: any(named: 'scheduleId'),
+            runId: any(named: 'runId'),
+            onProgress: any(named: 'onProgress'),
+          ),
+        ).thenAnswer((invocation) async {
+          local = await File(invocation.namedArguments[#outputPath] as String)
+              .writeAsString('sample');
+          return const rd.Success(());
+        });
+        final sent = <String>[];
+        when(
+          () => sendFileService.sendFile(
+            localFilePath: any(named: 'localFilePath'),
+            destination: any(named: 'destination'),
+            onAttempt: any(named: 'onAttempt'),
+            onProgress: any(named: 'onProgress'),
+          ),
+        ).thenAnswer((invocation) async {
+          (invocation.namedArguments[#onAttempt] as void Function())();
+          sent.add(
+            (invocation.namedArguments[#destination] as BackupDestination).id,
+          );
+          if (sent.length == 2) {
+            return const rd.Failure(BackupFailure(message: 'failed'));
+          }
+          return const rd.Success(());
+        });
+        expect(
+          await provider.transferCompletedBackupToClient(
+            scheduleId,
+            'remote/$run/file.bak',
+            runId: run,
+          ),
+          isFalse,
+        );
+        expect(provider.uploadError, contains('desabilitado'));
+        expect(sent, ['first']);
+        expect(await local.exists(), isTrue);
+        final pending = provider.pendingDeliveries.single;
+        expect(provider.transferHistory, hasLength(2));
+        when(() => connectionManager.activeHost)
+            .thenReturn('outro.example.test');
+        expect(await provider.retryDelivery(pending), isFalse);
+        expect(provider.error, contains('servidor de origem'));
+        when(() => connectionManager.activeHost).thenReturn(null);
+        await local.writeAsString('alterado');
+        expect(await provider.retryDelivery(pending), isFalse);
+        expect(provider.error, contains('mudou'));
+        expect(sent, ['first']);
+        await local.writeAsString('sample');
+        second = second.copyWith(enabled: true);
+        expect(await provider.retryDelivery(pending), isFalse);
+        expect(sent, ['first', 'second']);
+        verifyNever(() => connectionManager.cleanupRemoteStaging(runId: run));
+        expect(await provider.retryDelivery(pending), isTrue);
+        expect(sent, ['first', 'second', 'second']);
+        expect(provider.pendingDeliveries, isEmpty);
+        expect(await local.exists(), isFalse);
+        verify(() => connectionManager.cleanupRemoteStaging(runId: run))
+            .called(1);
+        final rows = await db.fileTransferDao.recent(limit: 10);
+        expect(rows.map((r) => r.delivery!.confirmed), [
+          true,
+          false,
+          false,
+          true,
+        ]);
+        expect(rows.first.delivery!.attempts, 1);
+        expect(
+          await db.fileTransferDao.confirmedDeliveries(
+            runId: run,
+            checksum: 'another',
+          ),
+          isEmpty,
+        );
+        expect(
+          await db.fileTransferDao.confirmedDeliveries(
+            runId: 'other',
+            checksum: pending.checksum,
+          ),
+          isEmpty,
+        );
+      },
+    );
 
-      when(
-        () => connectionManager.requestFile(
-          filePath: any(named: 'filePath'),
-          outputPath: any(named: 'outputPath'),
-          scheduleId: any(named: 'scheduleId'),
-          runId: any(named: 'runId'),
-          onProgress: any(named: 'onProgress'),
-        ),
-      ).thenAnswer((invocation) async {
-        final outputPath = invocation.namedArguments[#outputPath] as String;
-        await File(outputPath).writeAsString('x');
-        return const rd.Success(());
-      });
+    for (final raw in [null, '{', '{"sch-transfer-1":[5]}']) {
+      test(
+        'missing or invalid destinations preserve both copies ($raw)',
+        () async {
+          late File received;
+          when(
+            () => machineSettings.getScheduleTransferDestinationsJson(),
+          ).thenAnswer((_) async => raw);
 
-      final ok = await provider.transferCompletedBackupToClient(
-        scheduleId,
-        r'C:\server\backup.bak',
+          when(
+            () => connectionManager.requestFile(
+              filePath: any(named: 'filePath'),
+              outputPath: any(named: 'outputPath'),
+              scheduleId: any(named: 'scheduleId'),
+              runId: any(named: 'runId'),
+              onProgress: any(named: 'onProgress'),
+            ),
+          ).thenAnswer((invocation) async {
+            final outputPath = invocation.namedArguments[#outputPath] as String;
+            received = await File(outputPath).writeAsString('x');
+            addTearDown(() => received.parent.delete(recursive: true));
+            return const rd.Success(());
+          });
+
+          final ok = await provider.transferCompletedBackupToClient(
+            scheduleId,
+            'remote/run-test/backup.bak',
+          );
+
+          expect(ok, isFalse);
+          expect(provider.error, contains('Nenhum destino'));
+          expect(await received.readAsString(), 'x');
+          verifyNever(
+            () => connectionManager.cleanupRemoteStaging(
+              runId: any(named: 'runId'),
+            ),
+          );
+          verifyNever(
+            () => sendFileService.sendFile(
+              onAttempt: any(named: 'onAttempt'),
+              localFilePath: any(named: 'localFilePath'),
+              destination: any(named: 'destination'),
+              onProgress: any(named: 'onProgress'),
+            ),
+          );
+        },
       );
-
-      expect(ok, isTrue);
-      verifyNever(
-        () => sendFileService.sendFile(
-          localFilePath: any(named: 'localFilePath'),
-          destination: any(named: 'destination'),
-          onProgress: any(named: 'onProgress'),
-        ),
-      );
-    });
+    }
   });
 }

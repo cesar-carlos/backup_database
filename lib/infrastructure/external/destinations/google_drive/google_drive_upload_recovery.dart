@@ -3,6 +3,11 @@ import 'package:backup_database/core/errors/google_drive_failure.dart';
 import 'package:backup_database/infrastructure/external/destinations/google_drive/google_drive_file_listing.dart';
 import 'package:googleapis/drive/v3.dart' as drive;
 
+bool hasGoogleDriveMetadata(drive.File file, String expectedId) =>
+    file.id == expectedId &&
+    (int.tryParse(file.size ?? '') ?? -1) >= 0 &&
+    RegExp(r'^[a-fA-F0-9]{32}$').hasMatch(file.md5Checksum ?? '');
+
 Future<drive.File?> findCompletedGoogleDriveUpload(
   drive.DriveApi api, {
   required String parentId,

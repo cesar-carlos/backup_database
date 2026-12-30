@@ -1,8 +1,14 @@
+import 'dart:io';
+
 import 'package:backup_database/core/errors/failure.dart';
 import 'package:backup_database/core/utils/logger_service.dart';
+import 'package:backup_database/domain/entities/destination_delivery.dart';
 import 'package:backup_database/domain/repositories/i_backup_destination_repository.dart';
+import 'package:backup_database/domain/repositories/i_file_transfer_history.dart';
 import 'package:backup_database/domain/services/i_send_file_to_destination_service.dart';
 import 'package:flutter/foundation.dart';
+import 'package:path/path.dart' as p;
+import 'package:uuid/uuid.dart';
 
 typedef TransferProgressCallback = void Function(
   String step,
@@ -17,6 +23,7 @@ class RemoteFileDestinationUploader {
     required this._notifyListeners,
     required this._setUploading,
     required this._setUploadError,
+    this._history,
   });
 
   final IBackupDestinationRepository _destinationRepository;
@@ -25,146 +32,141 @@ class RemoteFileDestinationUploader {
   final void Function(bool isUploading) _setUploading;
   final void Function(String? error) _setUploadError;
 
+  final IFileTransferHistory? _history;
+
   Future<void> uploadToSelected({
     required String localFilePath,
     required Set<String> destinationIds,
   }) async {
-    if (destinationIds.isEmpty) {
-      return;
-    }
-
-    _setUploading(true);
-    _setUploadError(null);
-    _notifyListeners();
-
-    final errors = <String>[];
-    for (final id in destinationIds) {
-      final destResult = await _destinationRepository.getById(id);
-
-      final destination = destResult.fold(
-        (dest) => dest,
-        (_) {
-          errors.add('Destino $id não encontrado');
-          return null;
-        },
-      );
-
-      if (destination == null) continue;
-
-      LoggerService.info('Enviando para destino: ${destination.name}');
-
-      final sendResult = await _sendFileToDestinationService.sendFile(
-        localFilePath: localFilePath,
-        destination: destination,
-      );
-
-      sendResult.fold(
-        (_) {
-          LoggerService.info('Upload concluído: ${destination.name}');
-        },
-        (failure) {
-          final msg = failureUserMessage(failure);
-          LoggerService.warning(
-            'Erro ao enviar para ${destination.name}: $msg',
-          );
-          errors.add('${destination.name}: $msg');
-        },
-      );
-    }
-
-    _setUploading(false);
-    _setUploadError(errors.isEmpty ? null : errors.join('; '));
-    _notifyListeners();
+    if (destinationIds.isEmpty) return;
+    await uploadToLinked(
+      outputFilePath: localFilePath,
+      linkedIds: destinationIds.toList(),
+      onTransferProgress: null,
+    );
   }
 
   Future<bool> uploadToLinked({
     required String outputFilePath,
     required List<String> linkedIds,
     required TransferProgressCallback? onTransferProgress,
+    String? runId,
+    String checksum = '',
   }) async {
-    LoggerService.info(
-      'Iniciando upload para ${linkedIds.length} destinos vinculados',
-    );
-
     _setUploading(true);
     _setUploadError(null);
     _notifyListeners();
-
     final errors = <String>[];
-    var completedUploads = 0;
-
-    for (final id in linkedIds) {
-      final uploadProgress = completedUploads / linkedIds.length;
-      onTransferProgress?.call(
-        'Enviando para destinos',
-        'Processando destino ${completedUploads + 1} de ${linkedIds.length}',
-        uploadProgress,
-      );
-
-      final destResult = await _destinationRepository.getById(id);
-      final destination = destResult.fold((dest) => dest, (_) => null);
-      if (destination == null) {
-        final errMsg = 'Destino $id não encontrado';
-        LoggerService.warning(errMsg);
-        errors.add(errMsg);
-        completedUploads++;
-        continue;
+    try {
+      final source = File(outputFilePath);
+      final size = await source.length();
+      final history = _history;
+      final confirmed = <(String, int?)>{};
+      if (history != null && runId != null && runId.isNotEmpty) {
+        final previous = await history.confirmedDeliveries(
+          runId: runId,
+          checksum: checksum,
+        );
+        confirmed.addAll(previous.map((d) => (d.id, d.revision)));
       }
-
-      LoggerService.debug('Enviando para destino: ${destination.name}');
-      onTransferProgress?.call(
-        'Enviando para ${destination.name}',
-        'Iniciando upload...',
-        uploadProgress,
-      );
-
-      final sendResult = await _sendFileToDestinationService.sendFile(
-        localFilePath: outputFilePath,
-        destination: destination,
-        onProgress: (uploadProgressValue, [String? stepOverride]) {
-          final baseProgress = completedUploads / linkedIds.length;
-          final destinationProgress =
-              (1 / linkedIds.length) * uploadProgressValue;
-          final totalProgress = baseProgress + destinationProgress;
+      final ids = linkedIds.toSet();
+      for (final (index, id) in ids.indexed) {
+        final destination = (await _destinationRepository.getById(id))
+            .getOrNull();
+        final name = destination?.name ?? id;
+        void report(String message, double progress) {
           onTransferProgress?.call(
-            stepOverride ?? 'Enviando para ${destination.name}',
-            '${(uploadProgressValue * 100).toStringAsFixed(1)}%',
-            totalProgress,
+            'Enviando para $name',
+            message,
+            (index + progress) / ids.length,
           );
-        },
-      );
+        }
 
-      sendResult.fold(
-        (_) {
-          LoggerService.info('Upload concluído: ${destination.name}');
-          completedUploads++;
-          onTransferProgress?.call(
-            'Enviando para ${destination.name}',
-            'Concluído',
-            completedUploads / linkedIds.length,
+        final revision = destination?.updatedAt.microsecondsSinceEpoch;
+        if (destination != null &&
+            destination.enabled &&
+            confirmed.contains((id, revision))) {
+          report('Entrega já confirmada', 1);
+          continue;
+        }
+        final start = DateTime.now();
+        final watch = Stopwatch()..start();
+        var attempts = 0;
+        String? error;
+        if (destination == null) {
+          error = 'Destino não encontrado';
+        } else if (!destination.enabled) {
+          error = 'Destino desabilitado';
+        } else {
+          report('Iniciando envio', 0);
+          try {
+            final result = await _sendFileToDestinationService.sendFile(
+              localFilePath: outputFilePath,
+              destination: destination,
+              onAttempt: () {
+                attempts++;
+                report('Tentativa $attempts', 0);
+              },
+              onProgress: (value, [step]) {
+                final fraction = value.clamp(0.0, 0.99);
+                report(
+                  '${step ?? "Enviando"} · ${(fraction * 100).truncate()}%',
+                  fraction,
+                );
+              },
+            );
+            if (result.isError()) {
+              error = failureUserMessage(result.exceptionOrNull());
+            }
+          } on Object catch (e) {
+            error = 'Envio interrompido (${e.runtimeType})';
+          }
+        }
+        watch.stop();
+        if (error != null) errors.add('$name: $error');
+        report(error ?? 'Entrega confirmada', 1);
+        if (history != null) {
+          final delivery = DestinationDelivery(
+            id: id,
+            name: name,
+            revision: revision,
+            attempts: attempts,
+            elapsedMs: watch.elapsedMilliseconds,
+            confirmed: error == null,
+            bytes: size,
           );
-        },
-        (failure) {
-          final errMsg = '${destination.name}: ${failureUserMessage(failure)}';
-          LoggerService.error(
-            'Erro no upload para ${destination.name}',
-            failure,
+          await history.record(
+            FileTransferHistoryEntry(
+              id: const Uuid().v4(),
+              fileName: p.basename(outputFilePath),
+              fileSize: size,
+              status: error == null ? 'completed' : 'failed',
+              completedAt: DateTime.now(),
+              sourcePath: outputFilePath,
+              destinationPath: name,
+              checksum: checksum,
+              delivery: delivery,
+              errorMessage: error == null ? null : 'Entrega não confirmada',
+            ),
+            startedAt: start,
+            totalChunks: 0,
+            runId: runId,
           );
-          errors.add(errMsg);
-        },
-      );
-    }
-
-    _setUploading(false);
-    _setUploadError(errors.isEmpty ? null : errors.join('; '));
-    _notifyListeners();
-
-    if (errors.isEmpty) {
-      LoggerService.info('Todos os uploads concluídos com sucesso');
-    } else {
+        }
+      }
+    } on Object catch (e) {
       LoggerService.warning(
-        'Uploads concluídos com erros: ${errors.join('; ')}',
+        'Falha na distribuição do backup (${e.runtimeType})',
       );
+      errors.add('Não foi possível concluir ou registrar as entregas.');
+    } finally {
+      _setUploading(false);
+      _setUploadError(
+        errors.isEmpty
+            ? null
+            : '${errors.join("; ")}. Cópia mantida em $outputFilePath',
+      );
+      _notifyListeners();
     }
     return errors.isNotEmpty;
   }

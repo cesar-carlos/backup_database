@@ -7,5 +7,6 @@ abstract class ISendFileToDestinationService {
     required String localFilePath,
     required BackupDestination destination,
     UploadProgressCallback? onProgress,
+    void Function()? onAttempt,
   });
 }

@@ -26,11 +26,12 @@ class DropboxPersistentUpload {
     required String path,
     required int size,
     required String hash,
+    String? checkpointPath,
     bool Function()? isCancelled,
     UploadProgressCallback? onProgress,
     void Function()? onFileCommitted,
   }) => store.run(
-    ['dropbox', accountId, path.toLowerCase(), size, hash],
+    ['dropbox', accountId, (checkpointPath ?? path).toLowerCase(), size, hash],
     (
       checkpoint,
     ) async {
@@ -171,7 +172,11 @@ class DropboxPersistentUpload {
         await input?.close();
       }
     },
-    resourceIdentity: ['dropbox', accountId, path.toLowerCase()],
+    resourceIdentity: [
+      'dropbox',
+      accountId,
+      (checkpointPath ?? path).toLowerCase(),
+    ],
     isCancelled: isCancelled,
   );
 }
