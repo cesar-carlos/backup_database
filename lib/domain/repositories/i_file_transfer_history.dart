@@ -1,6 +1,19 @@
 import 'package:backup_database/domain/entities/destination_delivery.dart';
 
+typedef PendingDelivery = ({
+  String scheduleId,
+  String relativePath,
+  String path,
+  String runId,
+  String checksum,
+  String? stagingKey,
+  String? serverKey,
+});
+
 abstract interface class IFileTransferHistory {
+  Future<List<PendingDelivery>> pendingDeliveries();
+  Future<void> savePending(PendingDelivery item);
+  Future<void> removePending(PendingDelivery item);
   Future<List<DestinationDelivery>> confirmedDeliveries({
     required String runId,
     required String checksum,

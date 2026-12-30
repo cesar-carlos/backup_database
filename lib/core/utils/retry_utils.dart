@@ -87,6 +87,28 @@ Duration addJitter(Duration base, double jitterFactor) {
   return Duration(milliseconds: ms);
 }
 
+bool retryableHttpStatus(int status) =>
+    status == 408 || status == 429 || status >= 500 && status < 600;
+
+/// Returns false when cancellation interrupts the backoff.
+Future<bool> waitForUploadRetry(
+  int attempt,
+  bool Function()? isCancelled, {
+  Duration base = DestinationRetryConstants.initialDelay,
+}) async {
+  if (base <= Duration.zero) return !(isCancelled?.call() ?? false);
+  final scaled = base * (1 << (attempt - 1).clamp(0, 8));
+  final delay = scaled > DestinationRetryConstants.maxDelay
+      ? DestinationRetryConstants.maxDelay
+      : scaled;
+  return !await _sleepWithCancellation(
+    delay.inMilliseconds < 100
+        ? delay
+        : addJitter(delay, DestinationRetryConstants.jitterFactor),
+    isCancelled,
+  );
+}
+
 /// Executa [operation] com retry exponencial em falhas retryable.
 ///
 /// Aceita [isCancelled] opcional: quando ele retorna `true`, o retry é

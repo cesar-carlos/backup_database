@@ -45,6 +45,7 @@ void main() {
 
       when(
         () => orchestrator.uploadToDestination(
+          runId: 'run-id',
           sourceFilePath: any(named: 'sourceFilePath'),
           destination: any(named: 'destination'),
           onProgress: any(named: 'onProgress'),
@@ -52,6 +53,7 @@ void main() {
       ).thenAnswer((_) async => const rd.Success(()));
 
       final result = await service.sendFile(
+        runId: 'run-id',
         localFilePath: r'C:\tmp\backup.bak',
         destination: destination,
         onProgress: onProgress,
@@ -60,6 +62,7 @@ void main() {
       expect(result.isSuccess(), isTrue);
       verify(
         () => orchestrator.uploadToDestination(
+          runId: 'run-id',
           sourceFilePath: r'C:\tmp\backup.bak',
           destination: destination,
           onProgress: onProgress,

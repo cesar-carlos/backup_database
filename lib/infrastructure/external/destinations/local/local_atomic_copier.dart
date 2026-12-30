@@ -4,6 +4,7 @@ import 'dart:typed_data';
 import 'package:backup_database/core/constants/destination_retry_constants.dart';
 import 'package:backup_database/core/errors/failure.dart';
 import 'package:backup_database/core/utils/logger_service.dart';
+import 'package:backup_database/core/utils/retry_utils.dart';
 import 'package:backup_database/core/utils/upload_cancellation.dart';
 import 'package:backup_database/domain/services/upload_progress_callback.dart';
 import 'package:backup_database/infrastructure/external/destinations/local/local_copy_integrity.dart';
@@ -20,7 +21,7 @@ class LocalAtomicCopier {
     bool Function()? isCancelled,
     void Function()? onAttempt,
   }) async {
-    const maxRetries = 3;
+    const maxRetries = DestinationRetryConstants.maxAttempts;
     var attempt = 0;
     Object? lastError;
 
@@ -32,7 +33,13 @@ class LocalAtomicCopier {
             'Tentativa de cópia $attempt/$maxRetries para $destinationPath...',
           );
 
-          await Future.delayed(Duration(milliseconds: 500 * attempt));
+          if (!await waitForUploadRetry(
+            attempt - 1,
+            isCancelled,
+            base: const Duration(seconds: 1),
+          )) {
+            throw const UploadCancelledException();
+          }
         }
 
         UploadCancellation.throwIfCancelled(isCancelled);

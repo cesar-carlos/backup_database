@@ -148,70 +148,80 @@ void main() {
     },
   );
 
-  test(
-    'should keep expired date folder when it still has a user file',
-    () async {
-      dio.interceptors.clear();
-      final removed = <String>[];
-      dio.interceptors.add(
-        InterceptorsWrapper(
-          onRequest: (request, handler) {
-            if (request.path.endsWith('/delete_v2')) {
-              removed.add((request.data as Map)['path'] as String);
+  for (final partial in [false, true]) {
+    test(
+      'keeps personal files and ignores incomplete backups, partial=$partial',
+      () async {
+        dio.interceptors.clear();
+        final removed = <String>[];
+        dio.interceptors.add(
+          InterceptorsWrapper(
+            onRequest: (request, handler) {
+              if (request.path.endsWith('/delete_v2')) {
+                removed.add((request.data as Map)['path'] as String);
+                handler.resolve(
+                  Response<dynamic>(
+                    requestOptions: request,
+                    data: const <String, dynamic>{},
+                  ),
+                );
+                return;
+              }
+              final path = (request.data as Map)['path'] as String;
               handler.resolve(
                 Response<dynamic>(
                   requestOptions: request,
-                  data: const <String, dynamic>{},
+                  data: {
+                    'entries': path == '/Backups'
+                        ? [
+                            _folder('2026-11-27'),
+                            _file(
+                              partial
+                                  ? 'db_full_2026-12-01T01-00-00.bak.77250b1f-b0af-48c1-8a66-21a394184190.uploading'
+                                  : 'db_full_2026-12-01T01-00-00.bak',
+                            ),
+                          ]
+                        : [
+                            _file(
+                              'readme.txt',
+                              folder: '2026-11-27',
+                            ),
+                            _file(
+                              'db_full_2026-11-27T01-00-00.bak',
+                              folder: '2026-11-27',
+                            ),
+                          ],
+                    'has_more': false,
+                  },
                 ),
               );
-              return;
-            }
-            final path = (request.data as Map)['path'] as String;
-            handler.resolve(
-              Response<dynamic>(
-                requestOptions: request,
-                data: {
-                  'entries': path == '/Backups'
-                      ? [
-                          _folder('2026-11-27'),
-                          _file('db_full_2026-12-01T01-00-00.bak'),
-                        ]
-                      : [
-                          _file(
-                            'readme.txt',
-                            folder: '2026-11-27',
-                          ),
-                          _file(
-                            'db_full_2026-11-27T01-00-00.bak',
-                            folder: '2026-11-27',
-                          ),
-                        ],
-                  'has_more': false,
-                },
+            },
+          ),
+        );
+
+        final result =
+            await DropboxRetention(
+              _Client(dio),
+              clock: () => DateTime(2026, 12, 3, 11, 15),
+            ).cleanOldBackups(
+              config: const DropboxDestinationConfig(
+                folderPath: '',
+                retentionDays: 5,
               ),
             );
-          },
-        ),
-      );
 
-      final result =
-          await DropboxRetention(
-            _Client(dio),
-            clock: () => DateTime(2026, 12, 3, 11, 15),
-          ).cleanOldBackups(
-            config: const DropboxDestinationConfig(
-              folderPath: '',
-              retentionDays: 5,
-            ),
-          );
-
-      expect(result.getOrNull(), 1);
-      expect(removed, [
-        '/Backups/2026-11-27/db_full_2026-11-27T01-00-00.bak',
-      ]);
-    },
-  );
-
+        if (partial) {
+          expect(result.getOrThrow(), 0);
+          expect(removed, isEmpty);
+          return;
+        }
+        expect(result.getOrNull(), 1);
+        expect(removed, [
+          '/Backups/2026-11-27/db_full_2026-11-27T01-00-00.bak',
+        ]);
+      },
+    );
+  }
   test('should keep expired folder when Sybase listing fails', () async {
     final failedDio = Dio();
     addTearDown(() => failedDio.close(force: true));

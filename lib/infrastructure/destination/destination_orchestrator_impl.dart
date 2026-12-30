@@ -13,12 +13,9 @@ import 'package:backup_database/core/utils/sybase_backup_path_suffix.dart';
 import 'package:backup_database/core/utils/upload_cancellation.dart';
 import 'package:backup_database/domain/entities/backup_destination.dart';
 import 'package:backup_database/domain/services/i_destination_orchestrator.dart';
-import 'package:backup_database/domain/services/i_dropbox_destination_service.dart';
 import 'package:backup_database/domain/services/i_ftp_service.dart';
-import 'package:backup_database/domain/services/i_google_drive_destination_service.dart';
 import 'package:backup_database/domain/services/i_license_policy_service.dart';
 import 'package:backup_database/domain/services/i_local_destination_service.dart';
-import 'package:backup_database/domain/services/i_nextcloud_destination_service.dart';
 import 'package:backup_database/domain/services/upload_progress_callback.dart';
 import 'package:backup_database/domain/use_cases/destinations/send_to_dropbox.dart';
 import 'package:backup_database/domain/use_cases/destinations/send_to_ftp.dart';
@@ -66,6 +63,7 @@ class DestinationOrchestratorImpl implements IDestinationOrchestrator {
   Future<rd.Result<void>> uploadToDestination({
     required String sourceFilePath,
     required BackupDestination destination,
+    String? runId,
     bool Function()? isCancelled,
     String? backupId,
     UploadProgressCallback? onProgress,
@@ -126,6 +124,7 @@ class DestinationOrchestratorImpl implements IDestinationOrchestrator {
 
         case DestinationType.ftp:
           return await _uploadToFtp(
+            runId,
             sourceFilePath,
             destination,
             configJson,
@@ -323,6 +322,7 @@ class DestinationOrchestratorImpl implements IDestinationOrchestrator {
   }
 
   Future<rd.Result<void>> _uploadToFtp(
+    String? runId,
     String sourceFilePath,
     BackupDestination destination,
     Map<String, dynamic> configJson,
@@ -339,7 +339,7 @@ class DestinationOrchestratorImpl implements IDestinationOrchestrator {
       'Enviando backup para FTP: ${destination.name} (${config.host})',
     );
 
-    final scheduledRunId = LogContext.runId;
+    final scheduledRunId = runId ?? LogContext.runId;
     final ftpRunId = (scheduledRunId != null && scheduledRunId.isNotEmpty)
         ? scheduledRunId
         : const Uuid().v4();
@@ -398,22 +398,14 @@ class DestinationOrchestratorImpl implements IDestinationOrchestrator {
     final breaker = _circuitBreakerRegistry.getBreaker(destination.id);
 
     final config = GoogleDriveDestinationConfig.fromJson(configJson);
-    final result = await executeResultWithRetry<GoogleDriveUploadResult>(
+    // The provider owns retries so it can reuse its upload session.
+    final result = await _sendToGoogleDrive.call(
+      onAttempt: onAttempt,
+      sourceFilePath: sourceFilePath,
+      config: config,
+      customFileName: _buildCustomFileName(sourceFilePath, backupId),
+      onProgress: onProgress,
       isCancelled: isCancelled,
-      operation: () async {
-        if (isCancelled != null && isCancelled()) {
-          return _cancelledFailure();
-        }
-        return _sendToGoogleDrive.call(
-          onAttempt: onAttempt,
-          sourceFilePath: sourceFilePath,
-          config: config,
-          customFileName: _buildCustomFileName(sourceFilePath, backupId),
-          onProgress: onProgress,
-          isCancelled: isCancelled,
-        );
-      },
-      operationName: 'Upload Google Drive ${destination.name}',
     );
     return result.fold(
       (_) {
@@ -439,22 +431,14 @@ class DestinationOrchestratorImpl implements IDestinationOrchestrator {
     final breaker = _circuitBreakerRegistry.getBreaker(destination.id);
 
     final config = DropboxDestinationConfig.fromJson(configJson);
-    final result = await executeResultWithRetry<DropboxUploadResult>(
+    // The provider owns retries so it can reuse its upload session.
+    final result = await _sendToDropbox.call(
+      onAttempt: onAttempt,
+      sourceFilePath: sourceFilePath,
+      config: config,
+      customFileName: _buildCustomFileName(sourceFilePath, backupId),
+      onProgress: onProgress,
       isCancelled: isCancelled,
-      operation: () async {
-        if (isCancelled != null && isCancelled()) {
-          return _cancelledFailure();
-        }
-        return _sendToDropbox.call(
-          onAttempt: onAttempt,
-          sourceFilePath: sourceFilePath,
-          config: config,
-          customFileName: _buildCustomFileName(sourceFilePath, backupId),
-          onProgress: onProgress,
-          isCancelled: isCancelled,
-        );
-      },
-      operationName: 'Upload Dropbox ${destination.name}',
     );
     return result.fold(
       (_) {
@@ -480,22 +464,14 @@ class DestinationOrchestratorImpl implements IDestinationOrchestrator {
     final breaker = _circuitBreakerRegistry.getBreaker(destination.id);
 
     final config = NextcloudDestinationConfig.fromJson(configJson);
-    final result = await executeResultWithRetry<NextcloudUploadResult>(
+    // The provider owns retries so it can reuse its upload session.
+    final result = await _sendToNextcloud.call(
+      onAttempt: onAttempt,
+      sourceFilePath: sourceFilePath,
+      config: config,
+      customFileName: _buildCustomFileName(sourceFilePath, backupId),
+      onProgress: onProgress,
       isCancelled: isCancelled,
-      operation: () async {
-        if (isCancelled != null && isCancelled()) {
-          return _cancelledFailure();
-        }
-        return _sendToNextcloud.call(
-          onAttempt: onAttempt,
-          sourceFilePath: sourceFilePath,
-          config: config,
-          customFileName: _buildCustomFileName(sourceFilePath, backupId),
-          onProgress: onProgress,
-          isCancelled: isCancelled,
-        );
-      },
-      operationName: 'Upload Nextcloud ${destination.name}',
     );
     return result.fold(
       (_) {

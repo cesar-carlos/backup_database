@@ -6,6 +6,7 @@ abstract class ISendFileToDestinationService {
   Future<Result<void>> sendFile({
     required String localFilePath,
     required BackupDestination destination,
+    String? runId,
     UploadProgressCallback? onProgress,
     void Function()? onAttempt,
   });

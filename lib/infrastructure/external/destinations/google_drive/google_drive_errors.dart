@@ -34,6 +34,11 @@ class GoogleDriveErrors {
           'Detalhes: ${e.message}';
     }
     if (e is drive.DetailedApiRequestError && e.status != null) {
+      if (e.status == 429 ||
+          (e.status == 403 &&
+              e.toString().toLowerCase().contains('ratelimit'))) {
+        return 'Limite temporário de requisições do Google Drive atingido. Tente novamente mais tarde.';
+      }
       final fromStatus = _messageByStatus(e.status!);
       if (fromStatus != null) return fromStatus;
     }

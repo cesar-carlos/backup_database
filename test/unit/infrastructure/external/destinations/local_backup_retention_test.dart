@@ -215,6 +215,59 @@ void main() {
     },
   );
 
+  test(
+    'preserves unrelated folders and removes expired UUID temporary copies',
+    () async {
+      for (final name in [
+        'app_log_2026-11-20T09-00-00',
+        'app_full_2026-11-20T09-00-00',
+      ]) {
+        final dir = await Directory(p.join(root.path, name)).create();
+        await File(p.join(dir.path, 'notes.txt')).writeAsString('test');
+      }
+      final tmp = await File(
+        p.join(
+          root.path,
+          'sample.bak.77250b1f-b0af-48c1-8a66-21a394184190.tmp',
+        ),
+      ).writeAsString('old');
+      await tmp.setLastModified(DateTime(2026, 10, 31));
+      final result =
+          await LocalBackupRetention(
+            clock: () => DateTime(2026, 12, 3),
+          ).cleanOldBackups(
+            config: LocalDestinationConfig(path: root.path, retentionDays: 5),
+          );
+      expect(result.getOrThrow(), 1);
+      expect(tmp.existsSync(), isFalse);
+      expect(root.listSync(recursive: true).whereType<File>(), hasLength(2));
+    },
+  );
+
+  test('keeps last expired PostgreSQL full with fractional seconds', () async {
+    final timestamp = DateTime(
+      2026,
+      10,
+      1,
+      9,
+      15,
+      30,
+      123,
+      455,
+    ).toIso8601String().replaceAll(':', '-');
+    final pg = await Directory(p.join(root.path, 'shop.v2_full_$timestamp'))
+        .create();
+    final manifest = await File(p.join(pg.path, 'backup_manifest'))
+        .writeAsString('keep');
+    final result =
+        await LocalBackupRetention(clock: () => DateTime(2026, 12, 3))
+            .cleanOldBackups(
+              config: LocalDestinationConfig(path: root.path, retentionDays: 5),
+            );
+    expect(result.getOrThrow(), 0);
+    expect(await manifest.exists(), isTrue);
+  });
+
   test('should delete expired PostgreSQL backup directories', () async {
     final expired = Directory(
       p.join(root.path, 'shop_full_2026-11-20T09-00-00'),

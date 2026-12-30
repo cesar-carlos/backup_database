@@ -60,18 +60,19 @@ class BackupRetentionArtifacts {
     caseSensitive: false,
   );
 
+  static final _temporarySuffix = RegExp(
+    r'(?:\.[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12})?\.(?:tmp|uploading)$',
+  );
+
+  static bool isTemporary(String name) {
+    final lower = name.toLowerCase();
+    return lower.endsWith('.part') ||
+        lower.endsWith('.tmp') ||
+        RemoteUploadStaging.isStagingName(lower);
+  }
+
   static String _normalizedName(String name) {
-    var lower = name.toLowerCase();
-    if (lower.endsWith('.tmp')) {
-      lower = lower.substring(0, lower.length - 4);
-    }
-    if (lower.endsWith(RemoteUploadStaging.suffix)) {
-      lower = lower.substring(
-        0,
-        lower.length - RemoteUploadStaging.suffix.length,
-      );
-    }
-    return lower;
+    return name.toLowerCase().replaceFirst(_temporarySuffix, '');
   }
 
   /// Whether [filePath] looks like a backup dump (or compressed dump)
@@ -94,12 +95,16 @@ class BackupRetentionArtifacts {
     return RetentionCutoff.dateFromFileName(fileName) != null;
   }
 
-  /// PostgreSQL `pg_basebackup` writes a directory (`db_full_TIMESTAMP`)
-  /// instead of a single file. Date folders are containers, not artifacts.
-  static bool looksLikeBackupDirectory(String dirName) {
-    if (RetentionCutoff.isDateFolderName(dirName)) return false;
-    return parseChainName(dirName) != null;
-  }
+  // pg_basebackup uses ISO timestamps with ':' replaced by '-'. The
+  // optional decimal portion belongs to the time, not a file extension.
+  static final _postgresDirectory = RegExp(
+    r'_(?:full|incremental|differential)_\d{4}-\d{2}-\d{2}T\d{2}-\d{2}-\d{2}(?:\.\d{3,6})?Z?$',
+    caseSensitive: false,
+  );
+
+  static bool looksLikeBackupDirectory(String dirName) =>
+      _postgresDirectory.hasMatch(dirName) &&
+      RetentionCutoff.dateFromFileName(dirName) != null;
 
   static ({String stem, bool isFull})? parseChainName(String name) {
     final match = _chainTokenPattern.firstMatch(_normalizedName(name));
@@ -119,6 +124,13 @@ class BackupRetentionArtifacts {
   }) {
     final parsed = <_ChainMember>[];
     for (final artifact in artifacts) {
+      // An incomplete upload or checksum cannot supersede a restorable full.
+      if (isTemporary(artifact.name) ||
+          artifact.name.toLowerCase().endsWith('.sha256') ||
+          (!looksLikeBackupArtifact(artifact.name) &&
+              !looksLikeBackupDirectory(artifact.name))) {
+        continue;
+      }
       final chain = parseChainName(artifact.name);
       if (chain == null) continue;
       parsed.add(

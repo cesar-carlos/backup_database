@@ -18,7 +18,10 @@ class DestinationDialogDraft {
     this.ftpPassword = '',
     this.ftpRemotePath = '/backups',
     this.useFtps = false,
-    this.ftpAllowInvalidCertificates = true,
+    this.ftpAllowInvalidCertificates = false,
+    this.googleFolderId = 'root',
+    this.nextcloudStrongValidation = false,
+    this.localHashValidation = true,
     this.enableResumeFtp = true,
     this.keepPartOnCancelFtp = true,
     this.whenResumeNotSupportedFtp = FtpWhenResumeNotSupported.fallback,
@@ -40,6 +43,9 @@ class DestinationDialogDraft {
     this.nextcloudAllowInvalidCertificates = false,
   });
 
+  final String googleFolderId;
+  final bool nextcloudStrongValidation;
+  final bool localHashValidation;
   final String? id;
   final String name;
   final DestinationType type;
@@ -104,6 +110,7 @@ class DestinationDialogDraft {
   String localConfigJson() {
     return jsonEncode({
       'path': localPath,
+      if (!localHashValidation) 'enableHashValidation': false,
       'createSubfoldersByDate': createSubfoldersByDate,
       'retentionDays': retentionDays,
     });
@@ -141,7 +148,7 @@ class DestinationDialogDraft {
   String googleDriveConfigJson() {
     return jsonEncode({
       'folderName': googleFolderName,
-      'folderId': 'root',
+      'folderId': googleFolderId,
       'retentionDays': retentionDays,
     });
   }
@@ -163,6 +170,8 @@ class DestinationDialogDraft {
       'remotePath': nextcloudRemotePath,
       'folderName': nextcloudFolderName,
       'allowInvalidCertificates': nextcloudAllowInvalidCertificates,
+      'enableStrongIntegrityValidation': nextcloudStrongValidation,
+      'enableReadBackValidation': nextcloudStrongValidation,
       'retentionDays': retentionDays,
     });
   }

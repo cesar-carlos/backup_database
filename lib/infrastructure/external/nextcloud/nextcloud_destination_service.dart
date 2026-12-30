@@ -1,3 +1,4 @@
+import 'package:backup_database/core/constants/destination_retry_constants.dart';
 import 'package:backup_database/core/encryption/encryption_service.dart';
 import 'package:backup_database/core/errors/nextcloud_failure.dart';
 import 'package:backup_database/core/utils/logger_service.dart';
@@ -42,7 +43,7 @@ class NextcloudDestinationService implements INextcloudDestinationService {
     required String sourceFilePath,
     required NextcloudDestinationConfig config,
     String? customFileName,
-    int maxRetries = 3,
+    int maxRetries = DestinationRetryConstants.maxAttempts,
     UploadProgressCallback? onProgress,
     void Function()? onAttempt,
     bool Function()? isCancelled,

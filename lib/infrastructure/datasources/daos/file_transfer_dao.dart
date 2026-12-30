@@ -79,6 +79,81 @@ class FileTransferDao extends DatabaseAccessor<AppDatabase>
     }
   }
 
+  static const _pendingStatus = 'awaiting_delivery';
+
+  @override
+  Future<void> savePending(PendingDelivery item) async {
+    await into(fileTransfersTable).insertOnConflictUpdate(
+      FileTransfersTableCompanion.insert(
+        id: 'pending:${item.runId}',
+        scheduleId: item.scheduleId,
+        fileName: item.relativePath.split('/').last,
+        fileSize: 0,
+        currentChunk: 0,
+        totalChunks: 0,
+        status: _pendingStatus,
+        startedAt: Value(DateTime.now()),
+        sourcePath: item.relativePath,
+        destinationPath: item.path,
+        checksum: item.checksum,
+        runId: Value(item.runId),
+        deliveryJson: Value(
+          jsonEncode({
+            'serverKey': item.serverKey,
+            'stagingKey': item.stagingKey,
+          }),
+        ),
+      ),
+    );
+  }
+
+  @override
+  Future<void> removePending(PendingDelivery item) async {
+    await (delete(fileTransfersTable)..where(
+          (t) =>
+              t.status.equals(_pendingStatus) &
+              t.id.equals('pending:${item.runId}') &
+              t.destinationPath.equals(item.path) &
+              t.checksum.equals(item.checksum),
+        ))
+        .go();
+  }
+
+  @override
+  Future<List<PendingDelivery>> pendingDeliveries() async {
+    final rows = await (select(
+      fileTransfersTable,
+    )..where((t) => t.status.equals(_pendingStatus))).get();
+    final items = <PendingDelivery>[];
+    for (final row in rows) {
+      final runId = row.runId;
+      if (runId == null || runId.isEmpty || row.id != 'pending:$runId') {
+        continue;
+      }
+      try {
+        final data = jsonDecode(row.deliveryJson ?? '');
+        if (data case {
+          'serverKey': final String? serverKey,
+          'stagingKey': final String? stagingKey,
+        }) {
+          items.add((
+            scheduleId: row.scheduleId,
+            relativePath: row.sourcePath,
+            path: row.destinationPath,
+            runId: runId,
+            checksum: row.checksum,
+            serverKey: serverKey,
+            stagingKey: stagingKey,
+          ));
+        }
+      } on FormatException {
+        // One broken queue entry must not hide other recoverable deliveries.
+        continue;
+      }
+    }
+    return items;
+  }
+
   @override
   Future<List<DestinationDelivery>> confirmedDeliveries({
     required String runId,
@@ -105,6 +180,7 @@ class FileTransferDao extends DatabaseAccessor<AppDatabase>
   @override
   Future<List<FileTransferHistoryEntry>> recent({required int limit}) async {
     final query = select(fileTransfersTable)
+      ..where((t) => t.status.equals(_pendingStatus).not())
       ..orderBy([
         (t) => OrderingTerm.desc(t.completedAt),
         (t) => OrderingTerm.desc(t.rowId),

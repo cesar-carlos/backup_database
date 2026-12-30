@@ -1,6 +1,7 @@
 import 'dart:io';
 
 import 'package:backup_database/core/constants/app_constants.dart';
+import 'package:backup_database/core/constants/destination_retry_constants.dart';
 import 'package:backup_database/core/errors/dropbox_failure.dart';
 import 'package:backup_database/core/errors/failure_codes.dart';
 import 'package:backup_database/core/utils/backup_artifact_utils.dart';
@@ -8,6 +9,7 @@ import 'package:backup_database/core/utils/file_hash_utils.dart';
 import 'package:backup_database/core/utils/logger_service.dart';
 import 'package:backup_database/core/utils/remote_upload_staging.dart';
 import 'package:backup_database/core/utils/retention_cutoff.dart';
+import 'package:backup_database/core/utils/retry_utils.dart';
 import 'package:backup_database/core/utils/upload_cancellation.dart';
 import 'package:backup_database/domain/entities/backup_destination.dart';
 import 'package:backup_database/domain/services/i_dropbox_destination_service.dart';
@@ -57,7 +59,7 @@ class DropboxDestinationService implements IDropboxDestinationService {
     required String sourceFilePath,
     required DropboxDestinationConfig config,
     String? customFileName,
-    int maxRetries = 3,
+    int maxRetries = DestinationRetryConstants.maxAttempts,
     UploadProgressCallback? onProgress,
     void Function()? onAttempt,
     bool Function()? isCancelled,
@@ -103,7 +105,10 @@ class DropboxDestinationService implements IDropboxDestinationService {
       );
       UploadCancellation.throwIfCancelled(isCancelled);
       final filePath = '$dateFolderPath/$fileName';
-      final stagingPath = RemoteUploadStaging.nameFor(filePath);
+      final stagingPath = RemoteUploadStaging.resumableName(
+        filePath,
+        localContentHash,
+      );
       var committedStagingThisAttempt = false;
 
       Future<rd.Result<DropboxUploadResult>> finishCancelled() async {
@@ -142,6 +147,27 @@ class DropboxDestinationService implements IDropboxDestinationService {
                 );
             if (completed != null) return completed;
 
+            if (!useResumableUpload) {
+              final staged = await const DropboxUploadRecovery()
+                  .findCompletedUpload(
+                    dio: dio,
+                    filePath: stagingPath,
+                    fileSize: fileSize,
+                    contentHash: localContentHash,
+                    isCancelled: isCancelled,
+                  );
+              if (staged != null) {
+                UploadCancellation.throwIfCancelled(isCancelled);
+                return _publishStagedFile(
+                  dio: dio,
+                  stagingPath: stagingPath,
+                  filePath: filePath,
+                  size: fileSize,
+                  hash: localContentHash,
+                  isCancelled: isCancelled,
+                );
+              }
+            }
             String? accountId;
             if (useResumableUpload) {
               final account = await dio.post<dynamic>(
@@ -278,11 +304,19 @@ class DropboxDestinationService implements IDropboxDestinationService {
           lastError = e is Exception ? e : Exception(e.toString());
           LoggerService.warning('Dropbox: tentativa $attempt falhou: $e');
 
-          if (attempt < maxRetries) {
-            final delay = useResumableUpload
-                ? AppConstants.retryDelay * 2
-                : AppConstants.retryDelay;
-            await Future.delayed(delay);
+          if (e is DioException &&
+              (e.type == DioExceptionType.badCertificate ||
+                  e.response != null &&
+                      !retryableHttpStatus(e.response!.statusCode ?? 0))) {
+            break;
+          }
+          if (attempt < maxRetries &&
+              !await waitForUploadRetry(
+                attempt,
+                isCancelled,
+                base: AppConstants.retryDelay,
+              )) {
+            return finishCancelled();
           }
         }
       }
@@ -370,7 +404,7 @@ class DropboxDestinationService implements IDropboxDestinationService {
       if (!_isToConflict(error)) rethrow;
       UploadCancellation.throwIfCancelled(isCancelled);
       // Keep the previous version recoverable until the publish is confirmed.
-      final previous = RemoteUploadStaging.nameFor(filePath);
+      final previous = '${RemoteUploadStaging.nameFor(filePath)}.previous';
       late final Map<String, dynamic> published;
       try {
         await move(filePath, previous);

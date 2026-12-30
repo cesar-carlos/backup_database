@@ -16,6 +16,7 @@ class SendFileToDestinationService implements ISendFileToDestinationService {
   Future<rd.Result<void>> sendFile({
     required String localFilePath,
     required BackupDestination destination,
+    String? runId,
     UploadProgressCallback? onProgress,
     void Function()? onAttempt,
   }) async {
@@ -26,6 +27,7 @@ class SendFileToDestinationService implements ISendFileToDestinationService {
     return _destinationOrchestrator.uploadToDestination(
       sourceFilePath: localFilePath,
       destination: destination,
+      runId: runId,
       onProgress: onProgress,
       onAttempt: onAttempt,
     );

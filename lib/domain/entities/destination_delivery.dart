@@ -8,6 +8,7 @@ class DestinationDelivery {
     required this.confirmed,
     required this.bytes,
     this.revision,
+    this.destinationKey,
   });
 
   final String id;
@@ -17,6 +18,7 @@ class DestinationDelivery {
   final bool confirmed;
   final int bytes;
   final int? revision;
+  final String? destinationKey;
 
   double? get mbPerSecond => !confirmed || elapsedMs <= 0 || bytes <= 0
       ? null
@@ -30,6 +32,7 @@ class DestinationDelivery {
     'confirmed': confirmed,
     'bytes': bytes,
     'revision': ?revision,
+    'destinationKey': ?destinationKey,
   };
 
   static List<DestinationDelivery> parseList(Object? value) {
@@ -51,6 +54,9 @@ class DestinationDelivery {
             elapsedMs: elapsedMs,
             confirmed: confirmed,
             bytes: bytes,
+            destinationKey: row['destinationKey'] is String
+                ? row['destinationKey'] as String
+                : null,
             revision: row['revision'] is int ? row['revision'] as int : null,
           ),
     ];

@@ -70,7 +70,10 @@ class _DestinationDialogState extends State<DestinationDialog> {
   bool _useFtps = false;
   bool _enableResumeFtp = true;
   bool _keepPartOnCancelFtp = true;
-  bool _ftpAllowInvalidCertificates = true;
+  bool _ftpAllowInvalidCertificates = false;
+  var _googleFolderId = 'root';
+  var _nextcloudStrongValidation = false;
+  var _localHashValidation = true;
   FtpWhenResumeNotSupported _whenResumeNotSupportedFtp =
       FtpWhenResumeNotSupported.fallback;
   bool _enableVerboseLogFtp = false;
@@ -133,6 +136,8 @@ class _DestinationDialogState extends State<DestinationDialog> {
 
       switch (widget.destination!.type) {
         case DestinationType.local:
+          _localHashValidation =
+              config['enableHashValidation'] as bool? ?? true;
           _localPathController.text = (config['path'] as String?) ?? '';
           _createSubfoldersByDate =
               (config['createSubfoldersByDate'] as bool?) ?? true;
@@ -155,7 +160,7 @@ class _DestinationDialogState extends State<DestinationDialog> {
           _enableReadBackValidationFtp =
               (config['enableReadBackValidation'] as bool?) ?? false;
           _ftpAllowInvalidCertificates =
-              (config['allowInvalidCertificates'] as bool?) ?? true;
+              (config['allowInvalidCertificates'] as bool?) ?? false;
           _ftpIntegrityPreset = FtpIntegrityPresetX.fromFlags(
             enableStrongIntegrityValidation:
                 _enableStrongIntegrityValidationFtp,
@@ -174,6 +179,7 @@ class _DestinationDialogState extends State<DestinationDialog> {
               ? uploadTimeout.toString()
               : '';
         case DestinationType.googleDrive:
+          _googleFolderId = config['folderId'] as String? ?? 'root';
           _googleFolderNameController.text =
               (config['folderName'] as String?) ?? 'Backups';
         case DestinationType.dropbox:
@@ -198,6 +204,8 @@ class _DestinationDialogState extends State<DestinationDialog> {
               (config['remotePath'] as String?) ?? '/';
           _nextcloudFolderNameController.text =
               (config['folderName'] as String?) ?? 'Backups';
+          _nextcloudStrongValidation =
+              config['enableStrongIntegrityValidation'] as bool? ?? false;
           _nextcloudAllowInvalidCertificates =
               (config['allowInvalidCertificates'] as bool?) ?? false;
       }
@@ -277,6 +285,9 @@ class _DestinationDialogState extends State<DestinationDialog> {
           nextcloudRemotePathController: _nextcloudRemotePathController,
           nextcloudFolderNameController: _nextcloudFolderNameController,
           nextcloudAuthMode: _nextcloudAuthMode,
+          nextcloudStrongValidation: _nextcloudStrongValidation,
+          onNextcloudStrongValidationChanged: (value) =>
+              setState(() => _nextcloudStrongValidation = value),
           nextcloudAllowInvalidCertificates: _nextcloudAllowInvalidCertificates,
           isTestingNextcloudConnection: _isTestingNextcloudConnection,
           onNextcloudAuthModeChanged: (NextcloudAuthMode value) {
@@ -690,6 +701,9 @@ class _DestinationDialogState extends State<DestinationDialog> {
       enableReadBackValidationFtp: _enableReadBackValidationFtp,
       ftpConnectionTimeoutSecondsText: _connectionTimeoutSecondsController.text,
       ftpUploadTimeoutMinutesText: _uploadTimeoutMinutesController.text,
+      googleFolderId: _googleFolderId,
+      nextcloudStrongValidation: _nextcloudStrongValidation,
+      localHashValidation: _localHashValidation,
       googleFolderName: _googleFolderNameController.text.trim(),
       dropboxFolderPath: _dropboxFolderPathController.text.trim(),
       dropboxFolderName: _dropboxFolderNameController.text.trim(),
@@ -731,6 +745,8 @@ class _DestinationTypeSpecificFields extends StatelessWidget {
     required this.nextcloudRemotePathController,
     required this.nextcloudFolderNameController,
     required this.nextcloudAuthMode,
+    required this.nextcloudStrongValidation,
+    required this.onNextcloudStrongValidationChanged,
     required this.nextcloudAllowInvalidCertificates,
     required this.isTestingNextcloudConnection,
     required this.onNextcloudAuthModeChanged,
@@ -762,6 +778,8 @@ class _DestinationTypeSpecificFields extends StatelessWidget {
   final TextEditingController nextcloudRemotePathController;
   final TextEditingController nextcloudFolderNameController;
   final NextcloudAuthMode nextcloudAuthMode;
+  final bool nextcloudStrongValidation;
+  final ValueChanged<bool> onNextcloudStrongValidationChanged;
   final bool nextcloudAllowInvalidCertificates;
   final bool isTestingNextcloudConnection;
   final ValueChanged<NextcloudAuthMode> onNextcloudAuthModeChanged;
@@ -805,6 +823,8 @@ class _DestinationTypeSpecificFields extends StatelessWidget {
         remotePathController: nextcloudRemotePathController,
         folderNameController: nextcloudFolderNameController,
         authMode: nextcloudAuthMode,
+        strongValidation: nextcloudStrongValidation,
+        onStrongValidationChanged: onNextcloudStrongValidationChanged,
         allowInvalidCertificates: nextcloudAllowInvalidCertificates,
         isTestingConnection: isTestingNextcloudConnection,
         labelBuilder: labelBuilder,

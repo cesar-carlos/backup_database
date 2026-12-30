@@ -39,6 +39,7 @@ class RemoteFileTransferProvider extends ChangeNotifier {
       setUploadError: (error) => _uploadError = error,
     );
     _download = RemoteFileDownloadCoordinator(
+      history: _history,
       connectionManager: _connectionManager,
       tempDirectoryService: _tempDirectoryService,
       uploader: _uploader,
@@ -65,6 +66,20 @@ class RemoteFileTransferProvider extends ChangeNotifier {
         notify: notifyListeners,
       ),
     );
+    pendingReady = _restorePending();
+  }
+
+  late final Future<void> pendingReady;
+  Future<void> _restorePending() async {
+    try {
+      await _download.restorePending(_remoteStagingDirectoryKey);
+      if (_download.pending.isNotEmpty && hasListeners) notifyListeners();
+    } on Object catch (e) {
+      LoggerService.warning(
+        'Falha ao recuperar entregas pendentes (${e.runtimeType}).',
+      );
+      _error = 'Não foi possível carregar as entregas pendentes.';
+    }
   }
 
   final IRemoteFiles _connectionManager;
@@ -367,6 +382,7 @@ class RemoteFileTransferProvider extends ChangeNotifier {
     _uploadError = null;
     notifyListeners();
     try {
+      await pendingReady;
       return await action();
     } on Object catch (e) {
       _error =

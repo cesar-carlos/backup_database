@@ -1024,6 +1024,7 @@ void main() {
       Future<List<rd.Result<void>>> Function() upload, {
       bool includeLocal = false,
       bool expectLocalCleanup = false,
+      bool driveConfirmed = false,
       bool cancelled = false,
     }) async {
       final drive = BackupDestination(
@@ -1077,7 +1078,18 @@ void main() {
           backupId: any(named: 'backupId'),
           onProgress: any(named: 'onProgress'),
         ),
-      ).thenAnswer((_) => upload());
+      ).thenAnswer((invocation) {
+        if (driveConfirmed) {
+          (invocation.namedArguments[#onDelivery]
+              as void Function(String, int, Duration, bool))(
+            'drive',
+            1,
+            const Duration(seconds: 1),
+            true,
+          );
+        }
+        return upload();
+      });
       when(
         () => backupHistoryRepository.updateHistoryAndLogIfRunning(
           history: any(named: 'history'),
@@ -1148,6 +1160,14 @@ void main() {
         capturedHistory.errorMessage,
         contains('falhou ao enviar para destinos'),
       );
+      if (driveConfirmed) {
+        expect(capturedHistory.errorMessage, isNot(contains('Google Drive')));
+        expect(capturedHistory.errorMessage, contains('Local'));
+        expect(capturedHistory.metrics!.deliveries.map((d) => d.confirmed), [
+          true,
+          false,
+        ]);
+      }
       if (!expectLocalCleanup) {
         verifyNever(
           () => cleanupService.cleanOldBackups(
@@ -1183,6 +1203,17 @@ void main() {
           () async => [rejected, const rd.Success(())],
           includeLocal: true,
           expectLocalCleanup: true,
+        );
+      },
+    );
+
+    test(
+      'timeout reports only unfinished deliveries and skips retention',
+      () async {
+        await checkFailedUpload(
+          () async => throw TimeoutException('timeout'),
+          includeLocal: true,
+          driveConfirmed: true,
         );
       },
     );

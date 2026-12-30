@@ -21,6 +21,7 @@ abstract class IDestinationOrchestrator {
   Future<Result<void>> uploadToDestination({
     required String sourceFilePath,
     required BackupDestination destination,
+    String? runId,
     bool Function()? isCancelled,
     String? backupId,
     UploadProgressCallback? onProgress,

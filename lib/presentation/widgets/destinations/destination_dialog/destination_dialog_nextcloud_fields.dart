@@ -13,6 +13,8 @@ class NextcloudDestinationFields extends StatelessWidget {
     required this.remotePathController,
     required this.folderNameController,
     required this.authMode,
+    required this.strongValidation,
+    required this.onStrongValidationChanged,
     required this.allowInvalidCertificates,
     required this.isTestingConnection,
     required this.labelBuilder,
@@ -28,6 +30,8 @@ class NextcloudDestinationFields extends StatelessWidget {
   final TextEditingController remotePathController;
   final TextEditingController folderNameController;
   final NextcloudAuthMode authMode;
+  final bool strongValidation;
+  final ValueChanged<bool> onStrongValidationChanged;
   final bool allowInvalidCertificates;
   final bool isTestingConnection;
   final DestinationDialogLabelBuilder labelBuilder;
@@ -115,6 +119,19 @@ class NextcloudDestinationFields extends StatelessWidget {
           hint: 'Backups',
           prefixIcon: const Icon(FluentIcons.cloud),
           validator: _validateFolderName,
+        ),
+        const SizedBox(height: AppSpacing.md),
+        LabeledToggle(
+          title: labelBuilder(
+            'Verificar conteúdo após o envio',
+            'Verify contents after upload',
+          ),
+          description: labelBuilder(
+            'Baixa a cópia para comparar o SHA-256. Isso dobra o tráfego de dados.',
+            'Downloads the copy to compare SHA-256. This doubles data traffic.',
+          ),
+          value: strongValidation,
+          onChanged: onStrongValidationChanged,
         ),
         const SizedBox(height: AppSpacing.md),
         LabeledToggle(

@@ -2,6 +2,32 @@ import 'package:backup_database/core/utils/backup_retention_artifacts.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {
+  const uuid = '77250b1f-b0af-48c1-8a66-21a394184190';
+  for (final suffix in [
+    '.run.part',
+    '.sha256',
+    '.$uuid.tmp',
+    '.$uuid.uploading',
+    '.$uuid.uploading.previous',
+  ]) {
+    test('incomplete file $suffix never supersedes a full backup', () {
+      const old = 'db_full_2026-10-01T09-00-00.bak';
+      final recent = 'db_full_2026-11-01T09-00-00.bak$suffix';
+      final protected = BackupRetentionArtifacts.protectedNames(
+        artifacts: [
+          BackupRetentionArtifact(name: old, date: DateTime(2026, 10)),
+          BackupRetentionArtifact(name: recent, date: DateTime(2026, 11)),
+        ],
+        cutoff: DateTime(2026, 11),
+      );
+      expect(protected, {old});
+      expect(
+        BackupRetentionArtifacts.looksLikeBackupArtifact(recent),
+        suffix.endsWith('.tmp') || suffix.endsWith('.uploading'),
+      );
+    });
+  }
+
   group('BackupRetentionArtifacts.looksLikeBackupArtifact', () {
     test('keeps user sql/log/zip without a backup timestamp', () {
       expect(

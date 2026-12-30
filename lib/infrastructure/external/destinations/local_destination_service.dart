@@ -134,7 +134,12 @@ class LocalDestinationService implements ILocalDestinationService {
         final normalizedDest = p.normalize(p.absolute(destinationPath));
         final samePath =
             normalizedSource.toLowerCase() == normalizedDest.toLowerCase();
-        if (samePath) {
+        if (samePath ||
+            (await File(destinationPath).exists() &&
+                await FileSystemEntity.identical(
+                  sourceFilePath,
+                  destinationPath,
+                ))) {
           stopwatch.stop();
           LoggerService.warning(
             'Origem e destino são o mesmo arquivo (pasta temp = pasta final). '

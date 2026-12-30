@@ -194,8 +194,8 @@ void main() {
     },
   );
 
-  for (final mode in ['new', 'replace', 'failed', 'ambiguous']) {
-    final conflict = mode != 'new';
+  for (final mode in ['new', 'restart', 'replace', 'failed', 'ambiguous']) {
+    final conflict = mode != 'new' && mode != 'restart';
     test(
       'publishes staging or rolls back failed replacement, mode=$mode',
       () async {
@@ -215,6 +215,24 @@ void main() {
             onRequest: (request, handler) {
               if (request.path.endsWith('/delete_v2')) {
                 deletes.add((request.data as Map)['path'] as String);
+              }
+              if (mode == 'restart' &&
+                  request.path.endsWith('/get_metadata') &&
+                  ((request.data as Map)['path'] as String).endsWith(
+                    '.uploading',
+                  )) {
+                handler.resolve(
+                  Response<dynamic>(
+                    requestOptions: request,
+                    data: {
+                      '.tag': 'file',
+                      'id': 'staged',
+                      'size': 4,
+                      'content_hash': hash,
+                    },
+                  ),
+                );
+                return;
               }
               if (request.path.endsWith('/move_v2')) {
                 final data = Map<String, dynamic>.from(request.data as Map);
@@ -335,6 +353,12 @@ void main() {
         }
         expect(result.isSuccess(), isTrue);
         expect(result.getOrNull()!.fileId, 'id:published');
+        if (mode == 'restart') {
+          expect(commitPaths, isEmpty);
+          expect(moves.single['from_path'], endsWith('.uploading'));
+          expect(moves.single['to_path'], endsWith('backup.bak'));
+          return;
+        }
         expect(commitPaths, hasLength(1));
         expect(commitPaths.single, endsWith('.uploading'));
         expect(moves, hasLength(1));

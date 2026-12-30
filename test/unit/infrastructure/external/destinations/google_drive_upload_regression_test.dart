@@ -282,6 +282,7 @@ void main() {
     'missing',
     'corrupt',
     'cancel',
+    'large-rate',
     'large-cancel',
     'large',
     'rate',
@@ -299,9 +300,7 @@ void main() {
         final temp = await Directory.systemTemp.createTemp('drive_upload_');
         addTearDown(() => temp.delete(recursive: true));
         final bytes = List<int>.filled(
-          scenario == 'large' || scenario == 'large-cancel'
-              ? 6 * 1024 * 1024
-              : 32,
+          scenario.startsWith('large') ? 6 * 1024 * 1024 : 32,
           7,
         );
         final file = await File('${temp.path}/backup.bak').writeAsBytes(bytes);
@@ -400,6 +399,16 @@ void main() {
               message: 'invalid_grant',
             );
           }
+          if (scenario == 'large-rate' && posts == 1) {
+            return _json({
+              'error': {
+                'code': 403,
+                'errors': [
+                  {'reason': 'userRateLimitExceeded'},
+                ],
+              },
+            }, 403);
+          }
           if (scenario == 'forbidden' || (scenario == 'rate' && posts == 1)) {
             return _json({
               'error': {
@@ -413,7 +422,7 @@ void main() {
           if (scenario == 'metadata-recovery') {
             return _json({'id': 'stable-id'});
           }
-          if (scenario == 'large' || scenario == 'large-cancel') {
+          if (scenario.startsWith('large')) {
             expect(request.url.queryParameters['uploadType'], 'resumable');
             return http.Response(
               '',
@@ -505,7 +514,7 @@ void main() {
           );
           expect(result.getOrThrow().fileId, 'stable-id');
           if (scenario == 'lost') expect(posts, 2);
-          if (scenario == 'rate') expect(posts, 2);
+          if (scenario == 'rate' || scenario == 'large-rate') expect(posts, 2);
           if (scenario == 'large') expect(chunks, 6);
         }
       },

@@ -11,6 +11,26 @@ import 'package:path/path.dart' as p;
 void main() {
   late Directory root;
 
+  test('rejects a destination alias to the temporary directory', () async {
+    final dir = await Directory(p.join(root.path, 'source')).create();
+    final alias = await Link(p.join(root.path, 'alias')).create(dir.path);
+    try {
+      final file = await File(p.join(dir.path, 'sample.bak'))
+          .writeAsString('original');
+      final result = await LocalDestinationService().upload(
+        sourceFilePath: file.path,
+        config: LocalDestinationConfig(
+          path: alias.path,
+          createSubfoldersByDate: false,
+        ),
+      );
+      expect(result.isError(), isTrue);
+      expect(await file.readAsString(), 'original');
+    } finally {
+      await alias.delete();
+    }
+  });
+
   for (final mode in ['cancel', 'changed', 'success']) {
     test('publish after verification only, $mode', () async {
       final source = await File(p.join(root.path, 'sample.bak'))

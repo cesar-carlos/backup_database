@@ -21,7 +21,7 @@ void main() {
     String ftpPassword = 'secret',
     String ftpRemotePath = '/backups',
     bool useFtps = false,
-    bool ftpAllowInvalidCertificates = true,
+    bool ftpAllowInvalidCertificates = false,
     bool enableResumeFtp = true,
     bool keepPartOnCancelFtp = true,
     FtpWhenResumeNotSupported whenResumeNotSupportedFtp =
@@ -116,7 +116,7 @@ void main() {
       expect(config['password'], 'secret');
       expect(config['remotePath'], '/backups');
       expect(config['useFtps'], isFalse);
-      expect(config['allowInvalidCertificates'], isTrue);
+      expect(config['allowInvalidCertificates'], isFalse);
       expect(config['enableResume'], isTrue);
       expect(config['keepPartOnCancel'], isTrue);
       expect(config['whenResumeNotSupported'], 'fallback');
@@ -135,7 +135,7 @@ void main() {
           type: DestinationType.ftp,
           ftpPortText: '990',
           useFtps: true,
-          ftpAllowInvalidCertificates: false,
+          ftpAllowInvalidCertificates: true,
           enableResumeFtp: false,
           keepPartOnCancelFtp: false,
           whenResumeNotSupportedFtp: FtpWhenResumeNotSupported.fail,
@@ -150,7 +150,7 @@ void main() {
 
       expect(config['port'], 990);
       expect(config['useFtps'], isTrue);
-      expect(config['allowInvalidCertificates'], isFalse);
+      expect(config['allowInvalidCertificates'], isTrue);
       expect(config['enableResume'], isFalse);
       expect(config['keepPartOnCancel'], isFalse);
       expect(config['whenResumeNotSupported'], 'fail');
@@ -162,6 +162,26 @@ void main() {
       expect(config['uploadTimeoutMinutes'], 15);
     });
 
+    test('keeps custom Drive ID and Nextcloud validation on save', () {
+      const drive = DestinationDialogDraft(
+        name: 'drive',
+        type: DestinationType.googleDrive,
+        enabled: true,
+        retentionDays: 5,
+        googleFolderId: 'custom',
+      );
+      const cloud = DestinationDialogDraft(
+        name: 'cloud',
+        type: DestinationType.nextcloud,
+        enabled: true,
+        retentionDays: 5,
+        nextcloudStrongValidation: true,
+      );
+      expect(configOf(drive)['folderId'], 'custom');
+      final config = NextcloudDestinationConfig.fromJson(configOf(cloud));
+      expect(config.enableStrongIntegrityValidation, isTrue);
+      expect(config.enableReadBackValidation, isTrue);
+    });
     test('Google Drive uses root folderId', () {
       final destination = draft(
         type: DestinationType.googleDrive,

@@ -11,6 +11,7 @@ import 'package:backup_database/core/utils/file_stream_utils.dart';
 import 'package:backup_database/core/utils/logger_service.dart';
 import 'package:backup_database/core/utils/remote_upload_staging.dart';
 import 'package:backup_database/core/utils/retention_cutoff.dart';
+import 'package:backup_database/core/utils/retry_utils.dart';
 import 'package:backup_database/core/utils/upload_cancellation.dart';
 import 'package:backup_database/domain/entities/backup_destination.dart';
 import 'package:backup_database/domain/services/i_nextcloud_destination_service.dart';
@@ -36,7 +37,7 @@ class NextcloudUploader {
     required String sourceFilePath,
     required NextcloudDestinationConfig config,
     String? customFileName,
-    int maxRetries = 3,
+    int maxRetries = DestinationRetryConstants.maxAttempts,
     UploadProgressCallback? onProgress,
     void Function()? onAttempt,
     bool Function()? isCancelled,
@@ -50,6 +51,15 @@ class NextcloudUploader {
       LoggerService.info('Enviando para Nextcloud: ${config.serverUrl}');
       UploadCancellation.throwIfCancelled(isCancelled);
 
+      if (config.enableStrongIntegrityValidation &&
+          !config.enableReadBackValidation) {
+        return const rd.Failure(
+          NextcloudFailure(
+            message: 'A validação forte do Nextcloud exige leitura de retorno. Revise o destino antes de enviar.',
+            code: FailureCodes.validationFailed,
+          ),
+        );
+      }
       final missingSource = await BackupArtifactUtils.missingSourceFileFailure(
         sourceFilePath,
       );
@@ -224,18 +234,23 @@ class NextcloudUploader {
             return UploadCancellation.cancelledResult();
           }
           if (e is NextcloudFailure &&
-              e.code == FailureCodes.integrityValidationFailed) {
+              (e.code == FailureCodes.integrityValidationFailed ||
+                  e.code == FailureCodes.uploadFailed)) {
             return rd.Failure(e);
           }
           lastError = e is Exception ? e : Exception(e.toString());
           LoggerService.warning(
             'Nextcloud: tentativa $attempt falhou: $e',
           );
-          if (attempt < maxRetries) {
-            await Future.any([
-              Future<void>.delayed(const Duration(seconds: 5)),
-              cancellation.token.whenCancel,
-            ]);
+          if (e is DioException &&
+              (e.type == DioExceptionType.badCertificate ||
+                  e.response != null &&
+                      !retryableHttpStatus(e.response!.statusCode ?? 0))) {
+            break;
+          }
+          if (attempt < maxRetries &&
+              !await waitForUploadRetry(attempt, isCancelled)) {
+            throw const UploadCancelledException();
           }
         }
       }
@@ -292,7 +307,14 @@ class NextcloudUploader {
       ),
     );
     final status = response.statusCode;
-    if (status == null || status < 200 || status >= 300) {
+    // RFC 4918 section 9.9.4. A Multi-Status can contain failed resources.
+    if (status != 201 && status != 204) {
+      if (status != null && status >= 200 && status < 300) {
+        throw const NextcloudFailure(
+          message: 'O servidor WebDAV não confirmou a publicação do arquivo.',
+          code: FailureCodes.uploadFailed,
+        );
+      }
       throw DioException(
         requestOptions: response.requestOptions,
         response: response,

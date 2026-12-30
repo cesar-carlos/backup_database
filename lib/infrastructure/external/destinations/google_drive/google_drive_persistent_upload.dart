@@ -163,6 +163,27 @@ class GoogleDrivePersistentUpload {
       );
       void check(http.Response response, Set<int> allowed) {
         if (!allowed.contains(response.statusCode)) {
+          if (response.statusCode == 403) {
+            try {
+              final body = jsonDecode(response.body);
+              if (body case {
+                'error': {'errors': final List<dynamic> details},
+              }) {
+                for (final detail in details) {
+                  if (detail case {
+                    'reason': 'userRateLimitExceeded' || 'rateLimitExceeded',
+                  }) {
+                    throw drive.DetailedApiRequestError(
+                      403,
+                      'rateLimitExceeded',
+                    );
+                  }
+                }
+              }
+            } on FormatException {
+              // Keep the standard error for a non-JSON response.
+            }
+          }
           throw drive.DetailedApiRequestError(
             response.statusCode,
             'Falha no envio resumível Google Drive.',

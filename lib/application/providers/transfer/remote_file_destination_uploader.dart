@@ -1,11 +1,14 @@
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:backup_database/core/errors/failure.dart';
 import 'package:backup_database/core/utils/logger_service.dart';
+import 'package:backup_database/domain/entities/backup_destination.dart';
 import 'package:backup_database/domain/entities/destination_delivery.dart';
 import 'package:backup_database/domain/repositories/i_backup_destination_repository.dart';
 import 'package:backup_database/domain/repositories/i_file_transfer_history.dart';
 import 'package:backup_database/domain/services/i_send_file_to_destination_service.dart';
+import 'package:crypto/crypto.dart';
 import 'package:flutter/foundation.dart';
 import 'package:path/path.dart' as p;
 import 'package:uuid/uuid.dart';
@@ -46,6 +49,49 @@ class RemoteFileDestinationUploader {
     );
   }
 
+  // Drift can round updatedAt to seconds. Bind confirmations to the
+  // destination as well, without storing credentials in transfer history.
+  static String? _destinationKey(
+    BackupDestination destination,
+    String workFolder,
+  ) {
+    final Object? config;
+    try {
+      config = jsonDecode(destination.config);
+    } on FormatException {
+      return null;
+    }
+    if (config is! Map<String, dynamic>) return null;
+    const fields = [
+      'path',
+      'createSubfoldersByDate',
+      'enableHashValidation',
+      'host',
+      'port',
+      'username',
+      'remotePath',
+      'useFtps',
+      'serverUrl',
+      'folderId',
+      'folderName',
+      'folderPath',
+      'allowInvalidCertificates',
+      'enableStrongIntegrityValidation',
+      'enableReadBackValidation',
+    ];
+    return sha256
+        .convert(
+          utf8.encode(
+            jsonEncode([
+              workFolder,
+              destination.type.name,
+              for (final key in fields) config[key],
+            ]),
+          ),
+        )
+        .toString();
+  }
+
   Future<bool> uploadToLinked({
     required String outputFilePath,
     required List<String> linkedIds,
@@ -61,13 +107,15 @@ class RemoteFileDestinationUploader {
       final source = File(outputFilePath);
       final size = await source.length();
       final history = _history;
-      final confirmed = <(String, int?)>{};
+      final confirmed = <(String, int?, String?)>{};
       if (history != null && runId != null && runId.isNotEmpty) {
         final previous = await history.confirmedDeliveries(
           runId: runId,
           checksum: checksum,
         );
-        confirmed.addAll(previous.map((d) => (d.id, d.revision)));
+        confirmed.addAll(
+          previous.map((d) => (d.id, d.revision, d.destinationKey)),
+        );
       }
       final ids = linkedIds.toSet();
       for (final (index, id) in ids.indexed) {
@@ -83,9 +131,13 @@ class RemoteFileDestinationUploader {
         }
 
         final revision = destination?.updatedAt.microsecondsSinceEpoch;
+        final key = destination == null
+            ? null
+            : _destinationKey(destination, p.basename(source.parent.path));
         if (destination != null &&
             destination.enabled &&
-            confirmed.contains((id, revision))) {
+            key != null &&
+            confirmed.contains((id, revision, key))) {
           report('Entrega já confirmada', 1);
           continue;
         }
@@ -102,6 +154,7 @@ class RemoteFileDestinationUploader {
           try {
             final result = await _sendFileToDestinationService.sendFile(
               localFilePath: outputFilePath,
+              runId: runId,
               destination: destination,
               onAttempt: () {
                 attempts++;
@@ -130,6 +183,7 @@ class RemoteFileDestinationUploader {
             id: id,
             name: name,
             revision: revision,
+            destinationKey: key,
             attempts: attempts,
             elapsedMs: watch.elapsedMilliseconds,
             confirmed: error == null,

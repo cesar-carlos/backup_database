@@ -14,7 +14,7 @@ class FTPSocket {
     this.securityType,
     this.logger,
     this.timeout, {
-    this.allowInvalidCertificates = true,
+    this.allowInvalidCertificates = false,
   });
 
   final String host;

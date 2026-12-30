@@ -1,5 +1,5 @@
 import 'dart:convert';
-import 'dart:io' show Directory, File, FileSystemException;
+import 'dart:io';
 
 import 'package:backup_database/application/providers/transfer/remote_file_destination_uploader.dart';
 import 'package:backup_database/application/providers/transfer/transfer_retry.dart';
@@ -8,6 +8,7 @@ import 'package:backup_database/core/errors/failure.dart';
 import 'package:backup_database/core/services/temp_directory_service.dart';
 import 'package:backup_database/core/utils/file_hash_utils.dart';
 import 'package:backup_database/core/utils/logger_service.dart';
+import 'package:backup_database/domain/repositories/i_file_transfer_history.dart';
 import 'package:backup_database/domain/services/remote_operations.dart';
 import 'package:crypto/crypto.dart';
 import 'package:path/path.dart' as p;
@@ -28,29 +29,74 @@ class RemoteFileTransferUiHooks {
   final void Function() notify;
 }
 
-typedef PendingDelivery = ({
-  String scheduleId,
-  String path,
-  String runId,
-  String checksum,
-  String? stagingKey,
-  String? serverKey,
-});
-
 class RemoteFileDownloadCoordinator {
   RemoteFileDownloadCoordinator({
     required this._connectionManager,
     required this._tempDirectoryService,
     required this._uploader,
     required this._ui,
+    this._history,
   });
 
+  final IFileTransferHistory? _history;
   final IRemoteFiles _connectionManager;
   final TempDirectoryService _tempDirectoryService;
   final RemoteFileDestinationUploader _uploader;
   final RemoteFileTransferUiHooks _ui;
+  Directory? _downloadRoot;
   final _pending = <String, PendingDelivery>{};
   List<PendingDelivery> get pending => List.unmodifiable(_pending.values);
+
+  static String _workKey(
+    String? serverKey,
+    String scheduleId,
+    String runId,
+    String relativePath,
+  ) => sha256
+      .convert(
+        utf8.encode(jsonEncode([serverKey, scheduleId, runId, relativePath])),
+      )
+      .toString();
+
+  static String? _fileName(String relativePath) {
+    final name = p.basename(relativePath);
+    if (name.isEmpty || name == '.' || name == '..' || name.contains(':')) {
+      return null;
+    }
+    return p.extension(name).isEmpty ? '$name.zip' : name;
+  }
+
+  static Future<bool> _validPath(Directory root, PendingDelivery item) async {
+    final name = _fileName(item.relativePath);
+    if (name == null) return false;
+    final folder = p.join(
+      root.path,
+      _workKey(item.serverKey, item.scheduleId, item.runId, item.relativePath),
+    );
+    return p.equals(item.path, p.join(folder, name)) &&
+        await FileSystemEntity.type(folder, followLinks: false) ==
+            FileSystemEntityType.directory &&
+        await FileSystemEntity.type(item.path, followLinks: false) ==
+            FileSystemEntityType.file;
+  }
+
+  Future<void> restorePending(
+    String? Function(String) stagingDirectoryKey,
+  ) async {
+    final items = await _history?.pendingDeliveries();
+    if (items == null || items.isEmpty) return;
+    final root = _downloadRoot = await _tempDirectoryService
+        .getDownloadsDirectory();
+    for (final item in items) {
+      final staging = stagingDirectoryKey(item.relativePath);
+      if ((item.stagingKey != staging &&
+              (staging != null || item.stagingKey != item.runId)) ||
+          !await _validPath(root, item)) {
+        continue;
+      }
+      _pending[item.runId] = item;
+    }
+  }
 
   String? get _serverKey {
     final connection = _connectionManager;
@@ -78,7 +124,11 @@ class RemoteFileDownloadCoordinator {
       return false;
     }
     final source = File(item.path);
-    if (!await source.exists() ||
+    if (!await _validPath(
+          _downloadRoot ??= await _tempDirectoryService.getDownloadsDirectory(),
+          item,
+        ) ||
+        !await source.exists() ||
         await FileHashUtils.computeSha256(source) != item.checksum) {
       _ui.endTransfer(
         error: 'O arquivo pendente mudou ou não foi encontrado. A entrega foi interrompida.',
@@ -149,34 +199,27 @@ class RemoteFileDownloadCoordinator {
     final pendingItem = _pending[deliveryId];
     if (pendingItem != null) {
       if (pendingItem.scheduleId != scheduleId ||
+          pendingItem.relativePath != relativePath ||
           pendingItem.serverKey != serverKey) {
         return false;
       }
       return retry(pendingItem, linkedIds, onTransferProgress);
     }
-    final downloadsDir = await _tempDirectoryService.getDownloadsDirectory();
-    final identity = sha256.convert(
-      utf8.encode(
-        jsonEncode([serverKey, scheduleId, deliveryId, relativePath]),
-      ),
-    );
-    final work = await Directory(p.join(downloadsDir.path, identity.toString()))
-        .create();
+    final downloadsDir = _downloadRoot = await _tempDirectoryService
+        .getDownloadsDirectory();
+    final identity = _workKey(serverKey, scheduleId, deliveryId, relativePath);
+    final work = await Directory(p.join(downloadsDir.path, identity)).create();
     final destDir = work.path;
-
-    final baseName = p.basename(relativePath);
-    if (baseName.isEmpty ||
-        baseName == '.' ||
-        baseName == '..' ||
-        baseName.contains(':')) {
+    final outputFileName = _fileName(relativePath);
+    if (outputFileName == null ||
+        await FileSystemEntity.type(destDir, followLinks: false) !=
+            FileSystemEntityType.directory) {
       _ui.endTransfer(error: 'Nome inválido para o arquivo de backup.');
       _ui.notify();
       return false;
     }
-    final outputFileName = p.extension(baseName).isEmpty
-        ? '$baseName.zip'
-        : baseName;
     final outputFilePath = p.join(destDir, outputFileName);
+    if (await FileSystemEntity.isLink(outputFilePath)) return false;
     LoggerService.debug('Caminho de download: $outputFilePath');
 
     _ui.beginTransfer();
@@ -241,6 +284,7 @@ class RemoteFileDownloadCoordinator {
       final item = (
         scheduleId: scheduleId,
         path: outputFilePath,
+        relativePath: relativePath,
         runId: deliveryId,
         serverKey: serverKey,
         checksum: await FileHashUtils.computeSha256(downloadedFile),
@@ -260,6 +304,7 @@ class RemoteFileDownloadCoordinator {
     final outputFilePath = item.path;
     final stagingKey = item.stagingKey;
     _pending[item.runId] = item;
+    await _history?.savePending(item);
     if (linkedIds.isEmpty) {
       _ui.endTransfer(
         error:
@@ -279,6 +324,7 @@ class RemoteFileDownloadCoordinator {
       _ui.notify();
       return false;
     }
+    await _history?.removePending(item);
     _pending.remove(item.runId);
     if (_connectionManager.isConnected &&
         _serverKey == item.serverKey &&

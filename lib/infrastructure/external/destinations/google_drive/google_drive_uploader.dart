@@ -11,6 +11,7 @@ import 'package:backup_database/core/utils/file_hash_utils.dart';
 import 'package:backup_database/core/utils/file_stream_utils.dart';
 import 'package:backup_database/core/utils/logger_service.dart';
 import 'package:backup_database/core/utils/retention_cutoff.dart';
+import 'package:backup_database/core/utils/retry_utils.dart';
 import 'package:backup_database/core/utils/upload_cancellation.dart';
 import 'package:backup_database/domain/entities/backup_destination.dart';
 import 'package:backup_database/domain/services/i_google_drive_destination_service.dart';
@@ -114,7 +115,7 @@ class GoogleDriveUploader {
     required String sourceFilePath,
     required GoogleDriveDestinationConfig config,
     String? customFileName,
-    int maxRetries = 3,
+    int maxRetries = DestinationRetryConstants.maxAttempts,
     UploadProgressCallback? onProgress,
     void Function()? onAttempt,
     bool Function()? isCancelled,
@@ -357,23 +358,21 @@ class GoogleDriveUploader {
             return rd.Failure(e);
           }
           if (e is drive.DetailedApiRequestError &&
-              e.status != 429 &&
-              e.status != 408 &&
+              !retryableHttpStatus(e.status ?? 0) &&
               !(e.status == 403 &&
-                  e.toString().toLowerCase().contains('ratelimit')) &&
-              (e.status ?? 0) < 500) {
+                  e.toString().toLowerCase().contains('ratelimit'))) {
             rethrow;
           }
           lastError = e is Exception ? e : Exception(e.toString());
           LoggerService.warning('Tentativa $attempt falhou: $e');
 
-          if (attempt < maxRetries) {
-            final delay = useResumableUpload ? retryDelay * 2 : retryDelay;
-            final waiting = Stopwatch()..start();
-            while (waiting.elapsed < delay) {
-              UploadCancellation.throwIfCancelled(isCancelled);
-              await Future<void>.delayed(const Duration(milliseconds: 100));
-            }
+          if (attempt < maxRetries &&
+              !await waitForUploadRetry(
+                attempt,
+                isCancelled,
+                base: retryDelay,
+              )) {
+            return finishCancelled();
           }
         }
       }

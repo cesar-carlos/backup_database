@@ -5,6 +5,7 @@ import 'dart:typed_data';
 import 'package:backup_database/core/errors/failure.dart';
 import 'package:backup_database/core/errors/failure_codes.dart';
 import 'package:backup_database/core/utils/file_hash_utils.dart';
+import 'package:backup_database/core/utils/remote_upload_staging.dart';
 import 'package:backup_database/domain/services/i_secure_credential_service.dart';
 import 'package:backup_database/infrastructure/external/destinations/google_drive/google_drive_persistent_upload.dart';
 import 'package:backup_database/infrastructure/external/dropbox/dropbox_persistent_upload.dart';
@@ -350,6 +351,7 @@ void main() {
           var interrupted = false;
           var cancelled = false;
           var committed = false;
+          String? committedPath;
           var probeCount = 0;
           Map<String, Object> metadata() => {
             'id': 'id:backup',
@@ -458,7 +460,8 @@ void main() {
                 if (request.path.contains('delete_v2')) {
                   return body({});
                 }
-                return committed
+                return committed &&
+                        (request.data as Map)['path'] == committedPath
                     ? body(metadata())
                     : body({
                         'error': {
@@ -477,6 +480,7 @@ void main() {
               return body({'session_id': 'secret-session'});
             }
             if (request.path.endsWith('/finish')) {
+              committedPath = (args['commit'] as Map)['path'] as String;
               committed = true;
               if (mode == 'lost-finish' && !interrupted) {
                 interrupted = true;
@@ -542,7 +546,8 @@ void main() {
               dio: dio,
               file: file,
               accountId: 'account',
-              path: '/backup',
+              path: RemoteUploadStaging.resumableName('/backup.bak', hash),
+              checkpointPath: '/backup.bak.uploading',
               size: bytes.length,
               hash: hash,
               isCancelled: () => cancelled,

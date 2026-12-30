@@ -8,6 +8,7 @@ import 'package:backup_database/domain/entities/backup_destination.dart';
 import 'package:backup_database/infrastructure/external/nextcloud/nextcloud_folder_ops.dart';
 import 'package:backup_database/infrastructure/external/nextcloud/nextcloud_http_client.dart';
 import 'package:backup_database/infrastructure/external/nextcloud/nextcloud_integrity_verifier.dart';
+import 'package:backup_database/infrastructure/external/nextcloud/nextcloud_retention.dart';
 import 'package:backup_database/infrastructure/external/nextcloud/nextcloud_uploader.dart';
 import 'package:dio/dio.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -23,6 +24,70 @@ class _Integrity extends Mock implements NextcloudIntegrityVerifier {}
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
   setUpAll(() => registerFallbackValue(Uri.parse('https://example.test/file')));
+  test(
+    'expired last full survives a newer incomplete Nextcloud upload',
+    () async {
+      EncryptionService.initializeWithDeviceKey('test-nextcloud');
+      addTearDown(EncryptionService.resetToLegacy);
+      final config = NextcloudDestinationConfig(
+        serverUrl: 'https://example.test',
+        username: 'user',
+        appPassword: EncryptionService.encrypt('password'),
+        retentionDays: 5,
+      );
+      final removed = <String>[];
+      final dio = Dio();
+      addTearDown(() => dio.close(force: true));
+      dio.interceptors.add(
+        InterceptorsWrapper(
+          onRequest: (options, handler) {
+            if (options.method == 'DELETE') removed.add(options.uri.path);
+            handler.resolve(Response(requestOptions: options, statusCode: 204));
+          },
+        ),
+      );
+      final http = _Http();
+      when(() => http.create(config: config, password: 'password'))
+          .thenReturn(dio);
+      final folders = _Folders();
+      when(
+        () => folders.listCollections(
+          dio: dio,
+          config: config,
+          path: any(named: 'path'),
+        ),
+      ).thenAnswer((_) async => ['2026-11-27', '2026-12-01']);
+      when(
+        () => folders.listFiles(
+          dio: dio,
+          config: config,
+          path: any(named: 'path'),
+        ),
+      ).thenAnswer((_) async => <String>[]);
+      final stale = RemoteUploadStaging.nameFor(
+        'db_full_2026-11-27T02-00-00.bak',
+      );
+      when(
+        () => folders.listDirectChildNames(
+          dio: dio,
+          config: config,
+          folderPath: any(named: 'folderPath'),
+        ),
+      ).thenAnswer(
+        (i) async => (i.namedArguments[#folderPath] as String).endsWith('12-01')
+            ? [RemoteUploadStaging.nameFor('db_full_2026-12-01T01-00-00.bak')]
+            : ['db_full_2026-11-27T01-00-00.bak', stale],
+      );
+      final result = await NextcloudRetention(
+        http,
+        folders,
+        clock: () => DateTime(2026, 12, 3),
+      ).cleanOldBackups(config: config);
+      expect(result.getOrThrow(), 1);
+      expect(removed.single, endsWith(stale));
+    },
+  );
+
   for (final code in [
     FailureCodes.integrityValidationFailed,
     FailureCodes.integrityValidationInconclusive,
@@ -142,9 +207,38 @@ void main() {
     },
   );
 
-  for (final cancel in [true, false]) {
+  test(
+    'rejects incompatible integrity settings before starting an upload',
+    () async {
+      final http = _Http();
+      final result = await NextcloudUploader(http, _Folders(), _Integrity())
+          .upload(
+            sourceFilePath: 'unavailable.bak',
+            config: const NextcloudDestinationConfig(
+              serverUrl: 'https://example.test',
+              username: 'user',
+              appPassword: 'test',
+              enableStrongIntegrityValidation: true,
+            ),
+            onAttempt: () => fail('must not send'),
+          );
+      expect(
+        (result.exceptionOrNull()! as NextcloudFailure).code,
+        FailureCodes.validationFailed,
+      );
+      verifyZeroInteractions(http);
+    },
+  );
+
+  for (final (cancel, status) in [
+    (true, 201),
+    (false, 201),
+    (false, 204),
+    (false, 207),
+    (false, 202),
+  ]) {
     test(
-      'publish staging only after confirmation, cancelled=$cancel',
+      'publish staging only after confirmation, cancelled=$cancel status=$status',
       () async {
         final dir = await Directory.systemTemp.createTemp('nextcloud-atomic-');
         addTearDown(() => dir.delete(recursive: true));
@@ -171,7 +265,13 @@ void main() {
                   options.headers['Destination'] as String? ??
                   options.headers['destination'] as String?;
               handler.resolve(
-                Response(requestOptions: options, statusCode: 201),
+                Response(
+                  requestOptions: options,
+                  statusCode: options.method == 'MOVE' ? status : 201,
+                  data: status == 207
+                      ? '<multistatus xmlns="DAV:"><response><status>HTTP/1.1 423 Locked</status></response></multistatus>'
+                      : null,
+                ),
               );
             },
           ),
@@ -216,6 +316,11 @@ void main() {
         if (cancel) {
           expect(result.isError(), isTrue);
           expect(methods, ['PUT', 'DELETE']);
+          return;
+        }
+        if (status == 207 || status == 202) {
+          expect(result.isError(), isTrue);
+          expect(methods, ['PUT', 'MOVE']);
           return;
         }
         expect(result.isSuccess(), isTrue);

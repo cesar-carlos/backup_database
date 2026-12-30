@@ -21,7 +21,7 @@ class FTPConnect {
     SecurityType securityType = SecurityType.ftp,
     Logger? logger,
     int timeout = 30,
-    bool allowInvalidCertificates = true,
+    bool allowInvalidCertificates = false,
   })  : _user = user,
         _pass = pass {
     port ??= securityType == SecurityType.ftps ? 990 : 21;

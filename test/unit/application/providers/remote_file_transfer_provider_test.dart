@@ -28,6 +28,13 @@ class MockSendFileToDestinationService extends Mock
 class MockMachineSettingsRepository extends Mock
     implements IMachineSettingsRepository {}
 
+class _DeliveryTemp extends StubTempDirectoryService {
+  _DeliveryTemp(this.directory);
+  final Directory directory;
+  @override
+  Future<Directory> getDownloadsDirectory() async => directory;
+}
+
 void main() {
   late MockConnectionManager connectionManager;
   late MockBackupDestinationRepository destinationRepository;
@@ -110,6 +117,7 @@ void main() {
 
         when(
           () => sendFileService.sendFile(
+            runId: any(named: 'runId'),
             onAttempt: any(named: 'onAttempt'),
             localFilePath: any(named: 'localFilePath'),
             destination: any(named: 'destination'),
@@ -140,6 +148,7 @@ void main() {
         expect(ok, isTrue);
         verify(
           () => sendFileService.sendFile(
+            runId: any(named: 'runId'),
             onAttempt: any(named: 'onAttempt'),
             localFilePath: any(named: 'localFilePath'),
             destination: destination,
@@ -178,6 +187,7 @@ void main() {
         );
         when(
           () => sendFileService.sendFile(
+            runId: any(named: 'runId'),
             onAttempt: any(named: 'onAttempt'),
             localFilePath: any(named: 'localFilePath'),
             destination: any(named: 'destination'),
@@ -217,132 +227,166 @@ void main() {
       },
     );
 
-    test(
-      'disabled destination is blocked and retry only sends unconfirmed copies',
-      () async {
-        final db = AppDatabase.forTesting(NativeDatabase.memory());
-        addTearDown(db.close);
-        provider = RemoteFileTransferProvider(
-          connectionManager,
-          destinationRepository,
-          sendFileService,
-          tempDirectory,
-          machineSettings,
-          history: db.fileTransferDao,
-        );
-        const run = 'run-example';
-        final first = BackupDestination(
-          id: 'first',
-          name: 'First',
-          type: DestinationType.local,
-          config: '{}',
-        );
-        var second = BackupDestination(
-          id: 'second',
-          name: 'Second',
-          type: DestinationType.local,
-          config: '{}',
-          enabled: false,
-        );
-        when(machineSettings.getScheduleTransferDestinationsJson).thenAnswer(
-          (_) async => jsonEncode({
-            scheduleId: ['first', 'second', 'first'],
-          }),
-        );
-        when(() => destinationRepository.getById('first'))
-            .thenAnswer((_) async => rd.Success(first));
-        when(() => destinationRepository.getById('second'))
-            .thenAnswer((_) async => rd.Success(second));
-        late File local;
-        when(
-          () => connectionManager.requestFile(
-            filePath: any(named: 'filePath'),
-            outputPath: any(named: 'outputPath'),
-            scheduleId: any(named: 'scheduleId'),
-            runId: any(named: 'runId'),
-            onProgress: any(named: 'onProgress'),
-          ),
-        ).thenAnswer((invocation) async {
-          local = await File(invocation.namedArguments[#outputPath] as String)
-              .writeAsString('sample');
-          return const rd.Success(());
-        });
-        final sent = <String>[];
-        when(
-          () => sendFileService.sendFile(
-            localFilePath: any(named: 'localFilePath'),
-            destination: any(named: 'destination'),
-            onAttempt: any(named: 'onAttempt'),
-            onProgress: any(named: 'onProgress'),
-          ),
-        ).thenAnswer((invocation) async {
-          (invocation.namedArguments[#onAttempt] as void Function())();
-          sent.add(
-            (invocation.namedArguments[#destination] as BackupDestination).id,
+    for (final changed in [false, true]) {
+      test(
+        'retry after restart only skips the same destination configuration, changed=$changed',
+        () async {
+          final root = await Directory.systemTemp.createTemp('pending-retry-');
+          addTearDown(() => root.delete(recursive: true));
+          tempDirectory = _DeliveryTemp(root);
+          final dbFile = File('${root.path}/queue.sqlite');
+          var db = AppDatabase.forTesting(NativeDatabase(dbFile));
+          addTearDown(() => db.close());
+          provider = RemoteFileTransferProvider(
+            connectionManager,
+            destinationRepository,
+            sendFileService,
+            tempDirectory,
+            machineSettings,
+            history: db.fileTransferDao,
           );
-          if (sent.length == 2) {
-            return const rd.Failure(BackupFailure(message: 'failed'));
+          const run = 'run-example';
+          var first = BackupDestination(
+            id: 'first',
+            name: 'First',
+            type: DestinationType.local,
+            config: '{}',
+          );
+          var second = BackupDestination(
+            id: 'second',
+            name: 'Second',
+            type: DestinationType.local,
+            config: '{}',
+            enabled: false,
+          );
+          when(machineSettings.getScheduleTransferDestinationsJson).thenAnswer(
+            (_) async => jsonEncode({
+              scheduleId: ['first', 'second', 'first'],
+            }),
+          );
+          when(() => destinationRepository.getById('first'))
+              .thenAnswer((_) async => rd.Success(first));
+          when(() => destinationRepository.getById('second'))
+              .thenAnswer((_) async => rd.Success(second));
+          late File local;
+          when(
+            () => connectionManager.requestFile(
+              filePath: any(named: 'filePath'),
+              outputPath: any(named: 'outputPath'),
+              scheduleId: any(named: 'scheduleId'),
+              runId: any(named: 'runId'),
+              onProgress: any(named: 'onProgress'),
+            ),
+          ).thenAnswer((invocation) async {
+            local = await File(invocation.namedArguments[#outputPath] as String)
+                .writeAsString('sample');
+            return const rd.Success(());
+          });
+          final sent = <String>[];
+          when(
+            () => sendFileService.sendFile(
+              runId: any(named: 'runId'),
+              localFilePath: any(named: 'localFilePath'),
+              destination: any(named: 'destination'),
+              onAttempt: any(named: 'onAttempt'),
+              onProgress: any(named: 'onProgress'),
+            ),
+          ).thenAnswer((invocation) async {
+            expect(invocation.namedArguments[#runId], run);
+            (invocation.namedArguments[#onAttempt] as void Function())();
+            sent.add(
+              (invocation.namedArguments[#destination] as BackupDestination).id,
+            );
+            if (sent.length == 2) {
+              return const rd.Failure(BackupFailure(message: 'failed'));
+            }
+            return const rd.Success(());
+          });
+          expect(
+            await provider.transferCompletedBackupToClient(
+              scheduleId,
+              'remote/$run/file.bak',
+              runId: run,
+            ),
+            isFalse,
+          );
+          expect(provider.uploadError, contains('desabilitado'));
+          expect(sent, ['first']);
+          expect(await local.exists(), isTrue);
+          final pending = provider.pendingDeliveries.single;
+          expect(provider.transferHistory, hasLength(2));
+          expect(await db.fileTransferDao.pendingDeliveries(), [pending]);
+          provider.dispose();
+          await db.close();
+          db = AppDatabase.forTesting(NativeDatabase(dbFile));
+          provider = RemoteFileTransferProvider(
+            connectionManager,
+            destinationRepository,
+            sendFileService,
+            tempDirectory,
+            machineSettings,
+            history: db.fileTransferDao,
+          );
+          await provider.pendingReady;
+          expect(provider.pendingDeliveries, [pending]);
+          when(() => connectionManager.activeHost)
+              .thenReturn('outro.example.test');
+          expect(await provider.retryDelivery(pending), isFalse);
+          expect(provider.error, contains('servidor de origem'));
+          when(() => connectionManager.activeHost).thenReturn(null);
+          await local.writeAsString('alterado');
+          expect(await provider.retryDelivery(pending), isFalse);
+          expect(provider.error, contains('mudou'));
+          expect(sent, ['first']);
+          await local.writeAsString('sample');
+          if (changed) {
+            first = first.copyWith(
+              config: '{"path":"new"}',
+              updatedAt: first.updatedAt,
+            );
           }
-          return const rd.Success(());
-        });
-        expect(
-          await provider.transferCompletedBackupToClient(
-            scheduleId,
-            'remote/$run/file.bak',
-            runId: run,
-          ),
-          isFalse,
-        );
-        expect(provider.uploadError, contains('desabilitado'));
-        expect(sent, ['first']);
-        expect(await local.exists(), isTrue);
-        final pending = provider.pendingDeliveries.single;
-        expect(provider.transferHistory, hasLength(2));
-        when(() => connectionManager.activeHost)
-            .thenReturn('outro.example.test');
-        expect(await provider.retryDelivery(pending), isFalse);
-        expect(provider.error, contains('servidor de origem'));
-        when(() => connectionManager.activeHost).thenReturn(null);
-        await local.writeAsString('alterado');
-        expect(await provider.retryDelivery(pending), isFalse);
-        expect(provider.error, contains('mudou'));
-        expect(sent, ['first']);
-        await local.writeAsString('sample');
-        second = second.copyWith(enabled: true);
-        expect(await provider.retryDelivery(pending), isFalse);
-        expect(sent, ['first', 'second']);
-        verifyNever(() => connectionManager.cleanupRemoteStaging(runId: run));
-        expect(await provider.retryDelivery(pending), isTrue);
-        expect(sent, ['first', 'second', 'second']);
-        expect(provider.pendingDeliveries, isEmpty);
-        expect(await local.exists(), isFalse);
-        verify(() => connectionManager.cleanupRemoteStaging(runId: run))
-            .called(1);
-        final rows = await db.fileTransferDao.recent(limit: 10);
-        expect(rows.map((r) => r.delivery!.confirmed), [
-          true,
-          false,
-          false,
-          true,
-        ]);
-        expect(rows.first.delivery!.attempts, 1);
-        expect(
-          await db.fileTransferDao.confirmedDeliveries(
-            runId: run,
-            checksum: 'another',
-          ),
-          isEmpty,
-        );
-        expect(
-          await db.fileTransferDao.confirmedDeliveries(
-            runId: 'other',
-            checksum: pending.checksum,
-          ),
-          isEmpty,
-        );
-      },
-    );
-
+          second = second.copyWith(enabled: true);
+          expect(await provider.retryDelivery(pending), isFalse);
+          expect(sent, ['first', if (changed) 'first', 'second']);
+          verifyNever(() => connectionManager.cleanupRemoteStaging(runId: run));
+          expect(await provider.retryDelivery(pending), isTrue);
+          expect(sent, [
+            'first',
+            if (changed) 'first',
+            'second',
+            if (changed) 'first' else 'second',
+          ]);
+          expect(await db.fileTransferDao.pendingDeliveries(), isEmpty);
+          expect(provider.pendingDeliveries, isEmpty);
+          expect(await local.exists(), isFalse);
+          verify(() => connectionManager.cleanupRemoteStaging(runId: run))
+              .called(1);
+          final rows = await db.fileTransferDao.recent(limit: 10);
+          expect(rows.map((r) => r.delivery!.confirmed), [
+            true,
+            if (changed) true,
+            false,
+            false,
+            true,
+          ]);
+          expect(rows.first.delivery!.attempts, 1);
+          expect(
+            await db.fileTransferDao.confirmedDeliveries(
+              runId: run,
+              checksum: 'another',
+            ),
+            isEmpty,
+          );
+          expect(
+            await db.fileTransferDao.confirmedDeliveries(
+              runId: 'other',
+              checksum: pending.checksum,
+            ),
+            isEmpty,
+          );
+        },
+      );
+    }
     for (final raw in [null, '{', '{"sch-transfer-1":[5]}']) {
       test(
         'missing or invalid destinations preserve both copies ($raw)',
@@ -382,6 +426,7 @@ void main() {
           );
           verifyNever(
             () => sendFileService.sendFile(
+              runId: any(named: 'runId'),
               onAttempt: any(named: 'onAttempt'),
               localFilePath: any(named: 'localFilePath'),
               destination: any(named: 'destination'),

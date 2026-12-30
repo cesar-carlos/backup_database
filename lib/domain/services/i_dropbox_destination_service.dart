@@ -1,3 +1,4 @@
+import 'package:backup_database/core/constants/destination_retry_constants.dart';
 import 'package:backup_database/domain/entities/backup_destination.dart';
 import 'package:backup_database/domain/services/upload_progress_callback.dart';
 import 'package:result_dart/result_dart.dart' as rd;
@@ -20,7 +21,7 @@ abstract class IDropboxDestinationService {
     required String sourceFilePath,
     required DropboxDestinationConfig config,
     String? customFileName,
-    int maxRetries = 3,
+    int maxRetries = DestinationRetryConstants.maxAttempts,
     UploadProgressCallback? onProgress,
     void Function()? onAttempt,
     bool Function()? isCancelled,

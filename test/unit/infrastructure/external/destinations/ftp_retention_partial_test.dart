@@ -221,60 +221,74 @@ void main() {
     },
   );
 
-  test('should delete expired date folders on FTP', () async {
-    final ftp = _Client();
-    final folder = _Entry();
-    final keepFolder = _Entry();
-    final innerExpired = _Entry();
-    final innerKeep = _Entry();
-    when(() => folder.name).thenReturn('2026-11-27');
-    when(() => folder.type).thenReturn(FTPEntryType.dir);
-    when(() => keepFolder.name).thenReturn('2026-11-28');
-    when(() => keepFolder.type).thenReturn(FTPEntryType.dir);
-    when(() => innerExpired.name).thenReturn('db_full_2026-11-27T09-00-00.bak');
-    when(() => innerExpired.type).thenReturn(FTPEntryType.file);
-    when(() => innerKeep.name).thenReturn('db_full_2026-11-28T09-00-00.bak');
-    when(() => innerKeep.type).thenReturn(FTPEntryType.file);
-    when(() => ftp.connect()).thenAnswer((_) async => true);
-    var cwd = '';
-    when(() => ftp.changeDirectory(any())).thenAnswer((invocation) async {
-      final dir = invocation.positionalArguments.first as String;
-      if (dir == '..') {
-        cwd = '/backups';
-        return true;
+  for (final mode in ['expired', 'personal', 'partial']) {
+    test('FTP retention in expired folders: $mode', () async {
+      final ftp = _Client();
+      final folder = _Entry();
+      final keepFolder = _Entry();
+      final innerExpired = _Entry();
+      final innerKeep = _Entry();
+      when(() => folder.name).thenReturn('2026-11-27');
+      when(() => folder.type).thenReturn(FTPEntryType.dir);
+      when(() => keepFolder.name).thenReturn('2026-11-28');
+      when(() => keepFolder.type).thenReturn(FTPEntryType.dir);
+      when(() => innerExpired.name).thenReturn(
+        mode == 'personal' ? 'notes.txt' : 'db_full_2026-11-27T09-00-00.bak',
+      );
+      when(() => innerExpired.type).thenReturn(FTPEntryType.file);
+      when(() => innerKeep.name).thenReturn(
+        mode == 'partial'
+            ? 'db_full_2026-11-28T09-00-00.bak.id.part'
+            : 'db_full_2026-11-28T09-00-00.bak',
+      );
+      when(() => innerKeep.type).thenReturn(FTPEntryType.file);
+      when(() => ftp.connect()).thenAnswer((_) async => true);
+      var cwd = '';
+      when(() => ftp.changeDirectory(any())).thenAnswer((invocation) async {
+        final dir = invocation.positionalArguments.first as String;
+        if (dir == '..') {
+          cwd = '/backups';
+          return true;
+        }
+        cwd = dir;
+        return dir == '/backups' || dir == '2026-11-27' || dir == '2026-11-28';
+      });
+      when(() => ftp.listDirectoryContent()).thenAnswer((_) async {
+        if (cwd == '2026-11-27') return [innerExpired];
+        if (cwd == '2026-11-28') return [innerKeep];
+        return [folder, keepFolder];
+      });
+      when(() => ftp.deleteFile(any())).thenAnswer((_) async => true);
+      when(() => ftp.deleteEmptyDirectory('2026-11-27'))
+          .thenAnswer((_) async => true);
+
+      final result =
+          await FtpRetention(
+            clientFactory: (_) => ftp,
+            clock: () => DateTime(2026, 12, 3, 11, 15),
+          ).cleanOldBackups(
+            config: const FtpDestinationConfig(
+              host: 'test',
+              username: 'u',
+              password: 'p',
+              remotePath: '/backups',
+              retentionDays: 5,
+            ),
+          );
+
+      if (mode != 'expired') {
+        expect(result.getOrThrow(), 0);
+        verifyNever(() => ftp.deleteFile(any()));
+        verifyNever(() => ftp.deleteEmptyDirectory(any()));
+        return;
       }
-      cwd = dir;
-      return dir == '/backups' || dir == '2026-11-27' || dir == '2026-11-28';
+      expect(result.getOrNull(), 2);
+      verify(() => ftp.deleteFile('db_full_2026-11-27T09-00-00.bak')).called(1);
+      verify(() => ftp.deleteEmptyDirectory('2026-11-27')).called(1);
+      verify(() => ftp.changeDirectory('2026-11-28')).called(1);
+      verify(() => ftp.abort()).called(1);
     });
-    when(() => ftp.listDirectoryContent()).thenAnswer((_) async {
-      if (cwd == '2026-11-27') return [innerExpired];
-      if (cwd == '2026-11-28') return [innerKeep];
-      return [folder, keepFolder];
-    });
-    when(() => ftp.deleteFile(any())).thenAnswer((_) async => true);
-    when(() => ftp.deleteEmptyDirectory('2026-11-27'))
-        .thenAnswer((_) async => true);
-
-    final result =
-        await FtpRetention(
-          clientFactory: (_) => ftp,
-          clock: () => DateTime(2026, 12, 3, 11, 15),
-        ).cleanOldBackups(
-          config: const FtpDestinationConfig(
-            host: 'test',
-            username: 'u',
-            password: 'p',
-            remotePath: '/backups',
-            retentionDays: 5,
-          ),
-        );
-
-    expect(result.getOrNull(), 2);
-    verify(() => ftp.deleteFile('db_full_2026-11-27T09-00-00.bak')).called(1);
-    verify(() => ftp.deleteEmptyDirectory('2026-11-27')).called(1);
-    verify(() => ftp.changeDirectory('2026-11-28')).called(1);
-    verify(() => ftp.abort()).called(1);
-  });
+  }
 
   test('should delete expired FTP sha256 sidecar with the backup', () async {
     final ftp = _Client();

@@ -674,8 +674,7 @@ class SchedulerService
           : null;
       // Aplica timeout global ao ciclo de upload para evitar que destinos
       // travados (FTP lento, Drive offline) mantenham o backup pendurado
-      // indefinidamente. Em timeout, simulamos failures para todas as
-      // destinations não confirmadas e seguimos o fluxo de erro.
+      // indefinidamente. Em timeout, mantemos as confirmações recebidas.
       List<rd.Result<void>> sendResults;
       var uploadTimedOut = false;
       final reports =
@@ -713,15 +712,17 @@ class SchedulerService
         );
         sendResults = List.generate(
           destinations.length,
-          (_) => rd.Failure(
-            BackupFailure(
-              message:
-                  'Upload excedeu timeout de ${_uploadTimeout.inMinutes} '
-                  'minutos. Verifique conectividade ou aumente '
-                  'uploadTimeout no scheduler.',
-              code: FailureCodes.uploadFailed,
-            ),
-          ),
+          (index) => (reports[destinations[index].id]?.confirmed ?? false)
+              ? const rd.Success(())
+              : rd.Failure(
+                  BackupFailure(
+                    message:
+                        'Upload excedeu timeout de ${_uploadTimeout.inMinutes} '
+                        'minutos. Verifique conectividade ou aumente '
+                        'uploadTimeout no scheduler.',
+                    code: FailureCodes.uploadFailed,
+                  ),
+                ),
         );
       }
       uploadStopwatch.stop();
@@ -730,16 +731,19 @@ class SchedulerService
         final deliveries = <DestinationDelivery>[];
         for (final (index, dest) in destinations.indexed) {
           final report = reports[dest.id];
-          final confirmed = uploadTimedOut
-              ? report?.confirmed ?? false
-              : sendResults.length == destinations.length &&
-                    sendResults[index].isSuccess();
+          final confirmed =
+              sendResults.length == destinations.length &&
+              sendResults[index].isSuccess();
           deliveries.add(
             DestinationDelivery(
               id: dest.id,
               name: dest.name,
               attempts: report?.attempts ?? (confirmed ? 1 : 0),
-              elapsedMs: (report?.elapsed ?? Duration.zero).inMilliseconds,
+              elapsedMs:
+                  (uploadTimedOut && report != null && !confirmed
+                          ? uploadDuration
+                          : report?.elapsed ?? Duration.zero)
+                      .inMilliseconds,
               confirmed: confirmed,
               bytes: backupHistory.fileSize,
             ),
@@ -804,6 +808,9 @@ class SchedulerService
         }
       }
 
+      if (uploadTimedOut && uploadErrors.isEmpty) {
+        uploadErrors.add('Prazo global excedido ao finalizar as entregas.');
+      }
       if (uploadErrors.isNotEmpty) {
         final errorMessage = uploadErrors.join('\n');
         final finishedAt = DateTime.now();
@@ -844,13 +851,17 @@ class SchedulerService
 
         _safeFailBackup(errorMessage);
         LoggerService.info(
-          'Retenção adiada em ${destinations.length - confirmedDestinations.length} '
-          'destino(s) sem envio confirmado. Execução: ${backupHistory.id}',
+          uploadTimedOut
+              ? 'Retenção adiada em todos os destinos após timeout.'
+              : 'Retenção adiada em ${destinations.length - confirmedDestinations.length} '
+                    'destino(s) sem envio confirmado. Execução: ${backupHistory.id}',
         );
-        await _cleanOldBackupsForContext(
-          context,
-          confirmedDestinations: confirmedDestinations,
-        );
+        if (!uploadTimedOut) {
+          await _cleanOldBackupsForContext(
+            context,
+            confirmedDestinations: confirmedDestinations,
+          );
+        }
         return rd.Failure(failure);
       }
 

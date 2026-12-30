@@ -17,7 +17,7 @@ void main() {
 
         expect(config.enableStrongIntegrityValidation, isFalse);
         expect(config.enableReadBackValidation, isFalse);
-        expect(config.allowInvalidCertificates, isTrue);
+        expect(config.allowInvalidCertificates, isFalse);
       },
     );
 
@@ -42,12 +42,12 @@ void main() {
         remotePath: '/backups',
         enableStrongIntegrityValidation: true,
         enableReadBackValidation: true,
-        allowInvalidCertificates: false,
+        allowInvalidCertificates: true,
       ).toJson();
 
       expect(json['enableStrongIntegrityValidation'], isTrue);
       expect(json['enableReadBackValidation'], isTrue);
-      expect(json['allowInvalidCertificates'], isFalse);
+      expect(json['allowInvalidCertificates'], isTrue);
     });
 
     test('fromJson defaults remotePath to "/" when field is absent', () {

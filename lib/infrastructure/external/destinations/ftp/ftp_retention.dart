@@ -217,8 +217,7 @@ class FtpRetention {
         ? fileName.substring(0, fileName.length - sidecarSuffix.length)
         : fileName;
     if (fileName.toLowerCase().endsWith('.part')) {
-      final modified = item.modifyTime;
-      if (modified == null || !modified.isBefore(cutoffDate)) return 0;
+      if (!_expiredPart(item, cutoffDate)) return 0;
     } else if (!BackupRetentionArtifacts.looksLikeBackupArtifact(
       artifactName,
     )) {
@@ -318,7 +317,18 @@ class FtpRetention {
           hasProtected = true;
           continue;
         }
-        if (!_isFileEntry(child)) continue;
+        const suffix = '.sha256';
+        final name = childName.toLowerCase().endsWith(suffix)
+            ? childName.substring(0, childName.length - suffix.length)
+            : childName;
+        final partial = name.toLowerCase().endsWith('.part');
+        if (child.type != FTPEntryType.file ||
+            (partial
+                ? !_expiredPart(child, cutoffDate)
+                : !BackupRetentionArtifacts.looksLikeBackupArtifact(name))) {
+          hasProtected = true;
+          continue;
+        }
         if (!await ftp.deleteFile(childName)) {
           throw const FtpFailure(
             message: 'FTP recusou a exclusão na retenção.',
@@ -370,6 +380,19 @@ class FtpRetention {
       }
     }
     return false;
+  }
+
+  static bool _expiredPart(FTPEntry entry, DateTime cutoff) {
+    final modified = entry.modifyTime;
+    if (modified == null || !modified.isBefore(cutoff)) return false;
+    final match = RegExp(
+      r'^(.+)\.[\w-]+\.part$',
+      caseSensitive: false,
+    ).firstMatch(entry.name);
+    if (match == null) return false;
+    final original = match.group(1)!;
+    return BackupRetentionArtifacts.looksLikeBackupArtifact(original) ||
+        RetentionCutoff.dateFromFileName(original) != null;
   }
 
   static bool _isDotEntry(String name) => name == '.' || name == '..';

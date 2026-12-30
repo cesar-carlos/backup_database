@@ -102,6 +102,33 @@ void main() {
     );
   });
 
+  test('manual retries pass the same run identity to FTP', () async {
+    final runs = <String?>[];
+    when(
+      () => ftpService.upload(
+        sourceFilePath: any(named: 'sourceFilePath'),
+        config: any(named: 'config'),
+        customFileName: any(named: 'customFileName'),
+        maxRetries: any(named: 'maxRetries'),
+        onProgress: any(named: 'onProgress'),
+        isCancelled: any(named: 'isCancelled'),
+        runId: any(named: 'runId'),
+        destinationId: any(named: 'destinationId'),
+      ),
+    ).thenAnswer((invocation) async {
+      runs.add(invocation.namedArguments[#runId] as String?);
+      return const rd.Failure(BackupFailure(message: 'interrupted'));
+    });
+    for (var n = 0; n < 2; n++) {
+      await orchestrator.uploadToDestination(
+        sourceFilePath: '/tmp/test.bak',
+        destination: ftpDestinationSingleAttempt,
+        runId: 'original-run',
+      );
+    }
+    expect(runs, ['original-run', 'original-run']);
+  });
+
   group('DestinationOrchestrator resilience - cancellation', () {
     test(
       'returns uploadCancelled when isCancelled returns true immediately',

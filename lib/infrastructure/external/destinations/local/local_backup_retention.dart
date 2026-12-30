@@ -52,7 +52,9 @@ class LocalBackupRetention {
         followLinks: false,
       )) {
         if (entity is File) {
-          if (!BackupRetentionArtifacts.looksLikeBackupArtifact(entity.path)) {
+          if (!BackupRetentionArtifacts.looksLikeBackupArtifact(
+            p.basename(entity.path),
+          )) {
             skippedNonBackup++;
             continue;
           }
@@ -62,7 +64,12 @@ class LocalBackupRetention {
         if (entity is Directory &&
             BackupRetentionArtifacts.looksLikeBackupDirectory(
               p.basename(entity.path),
-            )) {
+            ) &&
+            await FileSystemEntity.type(
+                  p.join(entity.path, 'backup_manifest'),
+                  followLinks: false,
+                ) ==
+                FileSystemEntityType.file) {
           backupDirs.add(entity);
         }
       }
@@ -198,6 +205,10 @@ class LocalBackupRetention {
       p.basename(path).toLowerCase().endsWith('.tmp');
 
   static DateTime? _artifactDate(File entity, FileStat stat) {
+    if (_isTempCopy(entity.path) &&
+        RegExp(r'\.[a-fA-F0-9-]{36}\.tmp$').hasMatch(entity.path)) {
+      return stat.modified;
+    }
     final fromFolder = RetentionCutoff.parseIsoDate(
       p.basename(p.dirname(entity.path)),
     );

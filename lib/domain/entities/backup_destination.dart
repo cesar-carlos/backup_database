@@ -139,7 +139,7 @@ class FtpDestinationConfig {
     this.uploadTimeoutMinutes,
     this.enableStrongIntegrityValidation = false,
     this.enableReadBackValidation = false,
-    this.allowInvalidCertificates = true,
+    this.allowInvalidCertificates = false,
     this.protectedBackupIdShortPrefixes = const {},
   });
 
@@ -172,7 +172,7 @@ class FtpDestinationConfig {
       enableReadBackValidation:
           json['enableReadBackValidation'] as bool? ?? false,
       allowInvalidCertificates:
-          json['allowInvalidCertificates'] as bool? ?? true,
+          json['allowInvalidCertificates'] as bool? ?? false,
     );
   }
 
