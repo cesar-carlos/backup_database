@@ -79,7 +79,7 @@ packages:
       path: ".."
       relative: true
     source: path
-    version: "3.6.22"
+    version: "3.6.23"
   boolean_selector:
     dependency: transitive
     description:
