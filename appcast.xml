@@ -5,6 +5,26 @@
     <link>https://github.com/cesar-carlos/backup_database/releases</link>
     <description>Backup Database updates feed</description>
     <item>
+      <title>Version 3.6.23</title>
+      <pubDate>Thu, 31 Dec 2026 13:03:17 +0000</pubDate>
+      <description>## Envio e recuperação de backups
+
+- As entregas remotas guardam a confirmação de cada destino. Após uma falha ou reinício, o aplicativo tenta novamente apenas os envios pendentes.
+- Se faltar a cópia local de uma entrega pendente, o aplicativo pode recuperá-la do servidor de origem e conferir o SHA-256 antes de reenviar.
+- A tela de agendamentos remotos permite descartar uma pendência com confirmação, preservando os arquivos locais e do servidor.
+- Melhoramos a validação das cópias e o tratamento de cancelamentos e falhas temporárias em pastas locais, FTP/FTPS, Google Drive, Dropbox e Nextcloud.
+
+## Retenção e restauração
+
+- A limpeza preserva o último conjunto recuperável, as bases necessárias aos pontos de restauração mantidos e arquivos alheios ao backup.
+- Backups do SQL Server divididos em duas a quatro partes são entregues em um único arquivo compactado, com verificação das partes. Para restaurar, extraia todas as partes e use o conjunto completo.
+
+## Instalação no Windows
+
+Baixe o instalador e confira o SHA-256 no arquivo anexo. A atualização migra o banco local do aplicativo para registrar as confirmações de entrega por destino.</description>
+      <enclosure url="https://github.com/cesar-carlos/backup_database/releases/download/v3.6.23/BackupDatabase-Setup-3.6.23.exe" sparkle:version="3.6.23" sparkle:os="windows" length="44591661" type="application/octet-stream" sha256="5ae42d1fee03d2a78a98f719366d7ad8423bb5ecf28e3d822edef07a5f1486db" />
+    </item>
+    <item>
       <title>Version 3.6.22</title>
       <pubDate>Sat, 12 Dec 2026 13:51:20 +0000</pubDate>
       <description>## Melhorias e correções
@@ -914,12 +934,6 @@ O workflow `update-appcast.yml` rodará automaticamente após esta release ser p
 - `BackupDatabase-Setup-3.3.0.exe` (38.4 MB)
 - `BackupDatabase-Setup-3.3.0.exe.sha256`: `e26118c9aa93926c913efe6f437066382774da255c01d4c45cbcb5c9acdb44df`</description>
       <enclosure url="https://github.com/cesar-carlos/backup_database/releases/download/v3.3.0/BackupDatabase-Setup-3.3.0.exe" sparkle:version="3.3.0" sparkle:os="windows" length="38411325" type="application/octet-stream" sha256="e26118c9aa93926c913efe6f437066382774da255c01d4c45cbcb5c9acdb44df" />
-    </item>
-    <item>
-      <title>Version 3.2.1</title>
-      <pubDate>Mon, 25 May 2026 13:26:26 +0000</pubDate>
-      <description>Release 3.2.1 com endurecimento do contrato de instancia unica global por computador.\n\nDestaques:\n- Mutex global compartilhado entre UI, Windows Service e execucoes agendadas.\n- Delegacao IPC para execucoes --schedule-id duplicadas, com canRunSchedule no PONG v1.\n- Timeouts configuraveis para conexao IPC e execucao delegada.\n- Logs estruturados para auditoria de lock, duplicatas, delegacao e exit codes.\n- Ajustes de instalador/autostart/NSSM para evitar entradas concorrentes.\n\nArtefatos:\n- BackupDatabase-Setup-3.2.1.exe\n- BackupDatabase-Setup-3.2.1.exe.sha256</description>
-      <enclosure url="https://github.com/cesar-carlos/backup_database/releases/download/v3.2.1/BackupDatabase-Setup-3.2.1.exe" sparkle:version="3.2.1" sparkle:os="windows" length="38336104" type="application/octet-stream" sha256="c6e25ec84c6f4ead5c1bddf463a35495a8e83c86ca866a4fe16544a0717f402e" />
     </item>
   </channel>
 </rss>
